@@ -34,7 +34,7 @@ describe('menu preview metadata', () => {
       ...publicMenuPayload(), campaign: { title: 'Ofertas <especiales>', description: 'Noviembre', imagePath: null },
     }), { status: 200 }))
     const response = await handleMenuPreviewRequest(
-      new Request('https://menu.example.com/api/menu-preview?slug=la-rotiseria&channel=store&revista=ofertas-noviembre'),
+      new Request('https://menu.example.com/api/menu-preview?slug=la-rotiseria&channel=store&revista=ofertas-noviembre&ver=productos'),
       { environment, fetch },
     )
     const html = await response.text()
@@ -42,19 +42,35 @@ describe('menu preview metadata', () => {
     expect(response.headers.get('cache-control')).toBe('no-store')
     expect(String(fetch.mock.calls[0]![0])).toContain('/rpc/get_public_campaign')
     expect(html).toContain('Ofertas &lt;especiales&gt; · La Rotisería')
-    expect(html).toContain('/t/la-rotiseria/revista/ofertas-noviembre')
+    expect(html).toContain('/t/la-rotiseria/revista/ofertas-noviembre"')
   })
   it('reads the store channel and shares a product canonical without falling back to the menu', async () => {
     const productId = '10000000-0000-4000-8000-000000000001'
     const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ ...publicMenuPayload(), product: { name: 'Funda roja', description: 'Para iPhone', imagePath: null } }), { status: 200 }))
-    const response = await handleMenuPreviewRequest(new Request(`https://menu.example.com/api/menu-preview?slug=la-rotiseria&channel=store&product=${productId}`), { environment, fetch })
+    const response = await handleMenuPreviewRequest(new Request(`https://menu.example.com/api/menu-preview?slug=la-rotiseria&channel=store&product=${productId}&ver=productos`), { environment, fetch })
     const html = await response.text()
     expect(response.status).toBe(200)
     expect(String(fetch.mock.calls[0]![0])).toContain('/rpc/get_public_catalog_preview')
     expect(JSON.parse(fetch.mock.calls[0]![1].body)).toEqual({ p_restaurant_slug: 'la-rotiseria', p_channel: 'store', p_product_id: productId })
-    expect(html).toContain(`/t/la-rotiseria/producto/${productId}`)
+    expect(html).toContain(`/t/la-rotiseria/producto/${productId}"`)
     expect(html).toContain('Funda roja · La Rotisería')
     expect(html).not.toContain('Abrir menú digital')
+  })
+  it.each([
+    ['channel=store&ver=productos&fbclid=tracking', '/t/la-rotiseria?ver=productos'],
+    ['channel=store&ver=otra', '/t/la-rotiseria'],
+    ['channel=menu&ver=productos', '/r/la-rotiseria'],
+  ])('uses the public destination for %s in preview links and metadata', async (query, path) => {
+    const response = await handleMenuPreviewRequest(
+      new Request(`https://menu.example.com/api/menu-preview?slug=la-rotiseria&${query}`),
+      { environment, fetch: vi.fn<typeof fetch>().mockResolvedValue(Response.json(publicMenuPayload())) },
+    )
+    const html = await response.text()
+    const destination = `${environment.appBaseUrl}${path}`
+    expect(response.status).toBe(200)
+    expect(html).toContain(`<link rel="canonical" href="${destination}"`)
+    expect(html).toContain(`<meta property="og:url" content="${destination}"`)
+    expect(html).toContain(`<a href="${destination}">`)
   })
   it('validates slugs with the same public restaurant contract', () => {
     expect(isValidRestaurantSlug('la-rotiseria')).toBe(true)
