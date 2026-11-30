@@ -39,7 +39,8 @@ select lives_ok($$select public.save_delivery_zone_settings(
  '{"name":"Center","description":"","deliveryFeeCents":0,"minimumOrderCents":0,"freeShippingFromCents":null,"active":true,"sortOrder":0}')$$,
  'the zone editor can save standard terms without setting a schedule');
 reset role;
-insert into private.stage_one_features(restaurant_id,delivery_schedule) values('e1900000-0000-4000-8000-000000000011',true);
+insert into private.stage_one_features(restaurant_id,delivery_schedule) values('e1900000-0000-4000-8000-000000000011',true)
+on conflict (restaurant_id) do update set delivery_schedule=excluded.delivery_schedule;
 set local role authenticated;
 select lives_ok($$select public.save_delivery_schedule_policy(
  'e1900000-0000-4000-8000-000000000011','e1900000-0000-4000-8000-000000000021',

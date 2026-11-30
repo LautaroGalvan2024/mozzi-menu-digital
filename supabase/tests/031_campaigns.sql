@@ -3,12 +3,14 @@ create extension if not exists pgtap with schema extensions;
 set local search_path=public,extensions;
 select no_plan();
 create function pg_temp.cid(n integer) returns uuid language sql immutable as $$ select ('31310000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid $$;
-grant execute on function pg_temp.cid(integer) to authenticated;
+grant execute on function pg_temp.cid(integer) to authenticated,service_role;
 insert into auth.users(id,email,email_confirmed_at,raw_user_meta_data) values
  (pg_temp.cid(1),'campaign-admin@example.test',now(),'{}'),(pg_temp.cid(2),'campaign-manager@example.test',now(),'{}');
 insert into restaurants(id,name,trade_name,slug,status,whatsapp_phone_e164,order_prefix,public_menu_enabled,store_enabled) values
- (pg_temp.cid(10),'Campaign fixture','Campaign fixture','campaign-fixture','active','+5491111111111','CMP',true,true),
- (pg_temp.cid(11),'Other fixture','Other fixture','campaign-other','active','+5491111111111','CPO',true,false);
+ (pg_temp.cid(10),'Campaign fixture','Campaign fixture','campaign-fixture','active','+5491111111111','CMP',true,false),
+ (pg_temp.cid(11),'Other fixture','Other fixture','campaign-other','active','+5491111111111','CPO',true,true),
+ (pg_temp.cid(12),'Suspended shop','Suspended shop','campaign-suspended','suspended','+5491111111111','CPS',false,true);
+select is(private.stage_one_feature_enabled(pg_temp.cid(11),'campaigns'),true,'a new active store starts with campaigns enabled');
 insert into restaurant_members(restaurant_id,user_id,role,status) values
  (pg_temp.cid(10),pg_temp.cid(1),'restaurant_admin','active'),(pg_temp.cid(10),pg_temp.cid(2),'order_manager','active');
 insert into categories(id,restaurant_id,name,slug) values(pg_temp.cid(20),pg_temp.cid(10),'Fixture','fixture'),(pg_temp.cid(21),pg_temp.cid(11),'Other','other');
@@ -31,16 +33,14 @@ select set_config('request.jwt.claims',jsonb_build_object('sub',pg_temp.cid(1),'
 set local role authenticated;
 select is(public.get_stage_one_features(pg_temp.cid(10)),
  '{"campaigns":false,"sellers":false,"delivery_schedule":false,"assisted_import":false,"stock_design":false}'::jsonb,
- 'existing commerces start with every pilot module disabled');
+ 'a menu-only commerce starts with every pilot module disabled');
 select throws_ok($$select public.get_stage_one_features(pg_temp.cid(11))$$,'42501','FORBIDDEN','flags are tenant-scoped');
 select throws_ok($$select public.save_campaign(pg_temp.cid(10),pg_temp.cid(40),pg_temp.cid(100),null,pg_temp.cdoc())$$,
- '42501','CAMPAIGN_FORBIDDEN','a catalogue admin cannot create a campaign without opt-in');
-reset role;
-insert into private.stage_one_features(restaurant_id,campaigns) values(pg_temp.cid(10),true);
-set local role authenticated;
+ '42501','CAMPAIGN_FORBIDDEN','a menu-only commerce cannot create campaigns by default');
+update public.restaurants set store_enabled=true where id=pg_temp.cid(10);
 select is(public.get_stage_one_features(pg_temp.cid(10)),
  '{"campaigns":true,"sellers":false,"delivery_schedule":false,"assisted_import":false,"stock_design":false}'::jsonb,
- 'campaign activation is independent from the other pilots');
+ 'publishing the store as a tenant admin enables only campaigns');
 select is(public.save_campaign(pg_temp.cid(10),pg_temp.cid(40),pg_temp.cid(100),null,pg_temp.cdoc())->>'version','1','admin saves initial draft');
 select is(jsonb_array_length(public.get_admin_campaigns(pg_temp.cid(10))),1,'admin can list own drafts');
 select is(public.get_public_campaign('campaign-fixture',pg_temp.cid(40)::text,'store'),null::jsonb,'draft has no public preview');
@@ -65,6 +65,8 @@ select is(public.get_public_campaign('campaign-fixture',pg_temp.cid(42)::text,'s
 select ok((public.get_public_campaigns('campaign-fixture','store')->>'validUntil')::timestamptz>now(),'public list exposes next scheduling boundary');
 reset role;
 update private.stage_one_features set campaigns=false where restaurant_id=pg_temp.cid(10);
+update public.restaurants set trade_name='Campaign shop',store_enabled=true where id=pg_temp.cid(10);
+select is(private.stage_one_feature_enabled(pg_temp.cid(10),'campaigns'),false,'saving settings on an already published store preserves a manual opt-out');
 select is(public.get_public_campaigns('campaign-fixture','store'),null::jsonb,'switching off campaigns hides public banners');
 select is(public.get_public_campaign('campaign-fixture',pg_temp.cid(40)::text,'store'),null::jsonb,'switching off campaigns hides previously shared magazines');
 select is((select status from public.campaigns where id=pg_temp.cid(40)),'published','disabling the module preserves campaign state');
@@ -88,5 +90,18 @@ select throws_ok($$select public.save_campaign(pg_temp.cid(10),pg_temp.cid(43),p
 reset role;
 update restaurants set store_enabled=false where id=pg_temp.cid(10);
 select is(public.get_public_campaigns('campaign-fixture','store'),null::jsonb,'unpublishing channel hides all campaigns');
+
+select is(private.stage_one_feature_enabled(pg_temp.cid(12),'campaigns'),false,'a suspended store starts without campaigns');
+insert into private.stage_one_features(restaurant_id,sellers,assisted_import) values(pg_temp.cid(12),true,true)
+on conflict (restaurant_id) do update set sellers=excluded.sellers,assisted_import=excluded.assisted_import;
+select set_config('request.jwt.claim.sub','',true);
+select set_config('request.jwt.claim.role','service_role',true);
+select set_config('request.jwt.claims','{"role":"service_role"}',true);
+set local role service_role;
+update public.restaurants set status='active' where id=pg_temp.cid(12);
+reset role;
+select is((select to_jsonb(f)-'restaurant_id' from private.stage_one_features f where restaurant_id=pg_temp.cid(12)),
+ '{"campaigns":true,"sellers":true,"delivery_schedule":false,"assisted_import":true,"stock_design":false}'::jsonb,
+ 'reactivating a store enables campaigns and preserves the other feature settings');
 select * from finish();
 rollback;

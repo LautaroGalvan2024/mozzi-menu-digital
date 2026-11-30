@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { z } from 'zod'
+import { queryKeys } from '../../lib/queryKeys'
 import { supabase } from '../../lib/supabase/client'
 
 const stageOneSchema = z.object({
@@ -23,7 +24,7 @@ const disabledFeatures: StageOneFeatures = {
 
 export function useStageOneFeatures(restaurantId: string | undefined) {
   const query = useQuery({
-    queryKey: ['stage-one-features', restaurantId],
+    queryKey: queryKeys.stageOneFeatures(restaurantId),
     enabled: Boolean(restaurantId),
     staleTime: 15_000,
     retry: false,

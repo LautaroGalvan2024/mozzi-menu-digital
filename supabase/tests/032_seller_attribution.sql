@@ -46,7 +46,8 @@ insert into seller_request values('{
 select is(public.get_public_seller('seller-test','store','32000000-0000-4000-8000-000000000006'),null::jsonb,'an old link stays hidden when the module is off');
 select throws_ok($$select public.create_order_transaction((select payload from seller_request),repeat('1',64),repeat('2',64),repeat('3',64))$$,
  '22023','SELLER_NOT_AVAILABLE','the order trigger rejects new referrals before opt-in');
-insert into private.stage_one_features(restaurant_id,sellers) values('32000000-0000-4000-8000-000000000001',true);
+insert into private.stage_one_features(restaurant_id,sellers) values('32000000-0000-4000-8000-000000000001',true)
+on conflict (restaurant_id) do update set sellers=excluded.sellers;
 set local role anon;
 select is(public.get_public_seller('seller-test','store','32000000-0000-4000-8000-000000000006')->>'name','Alex','the active seller is visible for the correct published channel');
 select ok(not (public.get_public_seller('seller-test','store','32000000-0000-4000-8000-000000000006') ? 'whatsapp_phone'),'public seller lookup omits the phone');

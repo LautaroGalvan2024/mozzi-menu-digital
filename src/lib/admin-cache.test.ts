@@ -27,6 +27,7 @@ describe('admin cache invalidation', () => {
 
     expect(invalidatedKeys(client)).toEqual(expect.arrayContaining([
       ['restaurant', restaurantId],
+      ['stage-one-features', restaurantId],
       ['superadmin-restaurant', restaurantId],
       ['superadmin-restaurants'],
       ['superadmin-dashboard'],

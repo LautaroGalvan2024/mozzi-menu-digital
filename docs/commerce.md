@@ -18,7 +18,9 @@ La importación acepta columnas opcionales `familia_codigo`, `familia_nombre` y 
 - En **Importar productos**, la revisión muestra cuántos se crearían, actualizarían u omitirían, y qué filas requieren atención. **Cambiar columnas** permite ajustar la selección antes de confirmar.
 - En **Stock**, el resumen muestra existencias, reservas y productos agotados. Buscá por nombre o código y abrí el movimiento desde la fila del producto cuando la política de stock lo permita.
 
-La Etapa 1 se activa por módulo en `private.stage_one_features`. Cada control empieza apagado. Para liberar una versión, probá las migraciones, las Edge Functions y el frontend en una copia aislada. En producción, actualizá primero el servidor y verificá el recorrido de WhatsApp antes de activar los módulos para el piloto. Los controles se pueden apagar conservando la configuración y los pedidos ya creados.
+Al publicar la tienda online de un comercio activo, Mozzi habilita **Promociones y difusión**. También lo habilita si se reactiva un comercio que ya tenía su tienda publicada. Cada comercio elige sus productos y publica sus propias revistas o anuncios.
+
+Los demás módulos de la Etapa 1 se activan por comercio en `private.stage_one_features` y empiezan apagados. Para liberar una versión, probá las migraciones, las Edge Functions y el frontend en una copia aislada. En producción, actualizá primero el servidor y verificá el recorrido de WhatsApp antes de activar los módulos para el piloto. Los controles se pueden apagar conservando la configuración y los pedidos ya creados.
 
 ## Promociones por cantidad
 

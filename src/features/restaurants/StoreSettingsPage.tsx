@@ -8,6 +8,7 @@ import { InlineFeedback, AdminLoading } from '../../components/AdminFeedback'
 import { PageHeader } from '../../components/PageHeader'
 import { SectionNavigation } from '../../components/SectionNavigation'
 import { invalidateCatalogQueries } from '../../lib/catalog-cache'
+import { queryKeys } from '../../lib/queryKeys'
 import { supabase } from '../../lib/supabase/client'
 import { PublicChannelsCard } from './PublicChannelsCard'
 import { useRestaurantScope } from './RestaurantScope'
@@ -74,7 +75,8 @@ function StoreSettings({ restaurantId }: { restaurantId: string | undefined }) {
       if (result.error || result.data?.id !== restaurantId) throw new Error('No pudimos guardar la tienda. Revisá la conexión y las opciones de compra.')
       setMessage(current.published ? 'Tu tienda está publicada. Podés compartirla desde Enlaces y QR.' : 'Cambios guardados. La tienda está sin publicar.')
       await Promise.all([
-        cache.invalidateQueries({ queryKey: ['restaurant', restaurantId] }),
+        cache.invalidateQueries({ queryKey: queryKeys.restaurant(restaurantId) }),
+        cache.invalidateQueries({ queryKey: queryKeys.stageOneFeatures(restaurantId) }),
         cache.invalidateQueries({ queryKey: ['restaurant-scope-choices'] }),
         invalidateCatalogQueries(cache, restaurantId),
       ])
