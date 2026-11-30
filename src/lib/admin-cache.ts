@@ -1,5 +1,6 @@
 import type { QueryClient } from '@tanstack/react-query'
 import { invalidateCatalogQueries } from './catalog-cache'
+import { queryKeys } from './queryKeys'
 
 /**
  * A restaurant status is projected into both administration trees and into the
@@ -7,7 +8,8 @@ import { invalidateCatalogQueries } from './catalog-cache'
  */
 export async function invalidateRestaurantStatusQueries(client: QueryClient, restaurantId: string) {
   await Promise.all([
-    client.invalidateQueries({ queryKey: ['restaurant', restaurantId] }),
+    client.invalidateQueries({ queryKey: queryKeys.restaurant(restaurantId) }),
+    client.invalidateQueries({ queryKey: queryKeys.stageOneFeatures(restaurantId) }),
     client.invalidateQueries({ queryKey: ['superadmin-restaurant', restaurantId] }),
     client.invalidateQueries({ queryKey: ['superadmin-restaurants'] }),
     client.invalidateQueries({ queryKey: ['superadmin-dashboard'] }),

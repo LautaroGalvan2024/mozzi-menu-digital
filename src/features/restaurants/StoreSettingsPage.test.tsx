@@ -1,17 +1,18 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { StoreSettingsPage } from './StoreSettingsPage'
 import { RestaurantSettingsPage } from './RestaurantSettingsPage'
+import { useStageOneFeatures } from './stage-one-features'
 import type { RestaurantRow } from './useRestaurant'
 
 const mocks = vi.hoisted(() => ({
   selectedId: '10000000-0000-4000-8000-000000000001',
-  from: vi.fn(), invoke: vi.fn(), update: vi.fn(), updateScope: vi.fn(), updateSelect: vi.fn(), persist: vi.fn(), qr: vi.fn(),
+  from: vi.fn(), rpc: vi.fn(), invoke: vi.fn(), update: vi.fn(), updateScope: vi.fn(), updateSelect: vi.fn(), persist: vi.fn(), qr: vi.fn(),
 }))
-vi.mock('../../lib/supabase/client', () => ({ supabase: { from: mocks.from, functions: { invoke: mocks.invoke } } }))
+vi.mock('../../lib/supabase/client', () => ({ supabase: { from: mocks.from, rpc: mocks.rpc, functions: { invoke: mocks.invoke } } }))
 vi.mock('../../lib/env', () => ({ env: { appBaseUrl: 'https://mozzi.example.test' } }))
 vi.mock('qrcode', () => ({ default: { toDataURL: mocks.qr } }))
 vi.mock('./RestaurantScope', () => ({ useRestaurantScope: () => ({ selected: { id: mocks.selectedId, role: 'restaurant_admin' } }) }))
@@ -75,7 +76,15 @@ describe('StoreSettingsPage', () => {
 
   it('publishes WhatsApp-only without a connected provider or active inventory and writes only the four tenant fields', async () => {
     const user = userEvent.setup()
-    show()
+    const { client } = show()
+    mocks.rpc.mockImplementation((_name, { p_restaurant_id: id }) => ({
+      abortSignal: async () => ({ data: { campaigns: rows[id]!.store_enabled, sellers: false, delivery_schedule: false, assisted_import: false, stock_design: false }, error: null }),
+    }))
+    const permissions = renderHook(() => useStageOneFeatures(firstId), {
+      wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+    })
+    await waitFor(() => expect(permissions.result.current.loading).toBe(false))
+    expect(permissions.result.current.features.campaigns).toBe(false)
     await user.click(await publication())
     await user.selectOptions(screen.getByRole('combobox', { name: 'Cuándo recibir pedidos' }), 'business_hours')
     expect(screen.getByRole('checkbox', { name: 'Pagos online con Mercado Pago' })).toBeDisabled()
@@ -84,6 +93,7 @@ describe('StoreSettingsPage', () => {
     await user.click(screen.getByRole('button', { name: 'Publicación y pedidos' }))
     await user.click(screen.getByRole('button', { name: 'Guardar y publicar tienda' }))
     expect(await screen.findByRole('status')).toHaveTextContent('Tu tienda está publicada')
+    await waitFor(() => expect(permissions.result.current.features.campaigns).toBe(true))
     expect(mocks.update).toHaveBeenCalledExactlyOnceWith({
       store_enabled: true, store_ordering_policy: 'business_hours',
       store_checkout_whatsapp_enabled: true, store_checkout_online_enabled: false,
