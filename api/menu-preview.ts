@@ -317,7 +317,9 @@ export async function handleMenuPreviewRequest(
 
     const trail = campaignSlug ? `/revista/${campaignSlug}` : productId ? `/producto/${productId}` : ''
     const canonicalUrl = new URL(`/${channel === 'store' ? 't' : 'r'}/${encodeURIComponent(restaurant.slug)}${trail}`, configuration.appBaseUrl)
-      .toString()
+    if (channel === 'store' && !trail && params.get('ver') === 'productos') {
+      canonicalUrl.searchParams.set('ver', 'productos')
+    }
     const faviconUrl = new URL('/favicon.png', configuration.appBaseUrl).toString()
     const imageUrl =
       buildPublicAssetUrl(configuration.supabaseUrl, restaurant.product?.imagePath ?? null) ??
@@ -326,7 +328,7 @@ export async function handleMenuPreviewRequest(
       faviconUrl
     const html = renderMenuPreviewHtml({
       restaurant,
-      canonicalUrl,
+      canonicalUrl: canonicalUrl.toString(),
       imageUrl,
       faviconUrl,
       channel: channel as 'menu' | 'store',

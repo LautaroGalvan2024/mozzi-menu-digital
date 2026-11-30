@@ -86,6 +86,27 @@ for (const mode of ['reduced-motion', 'saved-scroll', 'hash-target', 'filtered']
   })
 }
 
+async function expectCatalogInView(page: Page) {
+  await expect(page.getByRole('heading', { name: 'Todos los productos' })).toBeInViewport({ ratio: 1 })
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0)
+}
+
+for (const target of ['?ver=productos', '#store-products']) {
+  test(`shared store link ${target} opens the catalog after a cold load`, async ({ page }) => {
+    await fixture(page)
+    const metadata = Promise.withResolvers<void>()
+    await page.route('**/rest/v1/rpc/get_public_catalog_meta', async route => {
+      await metadata.promise
+      await route.fallback()
+    })
+    await page.setViewportSize({ width: 390, height: 500 })
+    await page.goto(`/t/casa-movil${target}`)
+    await expect(page.getByText('Preparando la tienda…', { exact: true })).toBeVisible()
+    metadata.resolve()
+    await expectCatalogInView(page)
+  })
+}
+
 async function addRedVariant(page: Page, testInfo?: TestInfo, path = '/t/casa-movil') {
   await page.goto(path)
   await expect(page.getByRole('heading', { name: 'Funda de silicona' })).toHaveCount(1)
@@ -165,7 +186,7 @@ test('store landing uses a responsive vertical cover hero and product detail kee
   await expect(page.getByRole('heading', { name: 'Casa Móvil Accesorios y Tecnología', level: 1 })).toBeVisible()
   const explore = page.getByRole('link', { name: 'Explorar productos' })
   await expect(explore).toBeVisible()
-  await expect(explore).toHaveAttribute('href', '#store-products')
+  await expect(explore).toHaveAttribute('href', /\?ver=productos$/)
   await expect(page.locator('#store-products')).toHaveCount(1)
   await expect(page.getByText('Envíos locales', { exact: true })).toBeVisible()
   await expect(page.locator('.store-category-image svg')).toHaveAttribute('data-category-icon', 'snacks')
@@ -182,6 +203,12 @@ test('store landing uses a responsive vertical cover hero and product detail kee
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   await page.screenshot({ path: testInfo.outputPath('store-cover-vertical-mobile.png'), fullPage: true })
 
+  await explore.click()
+  await expect(page).toHaveURL('/t/casa-movil?ver=productos')
+  await expectCatalogInView(page)
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }))
+  await explore.click()
+  await expectCatalogInView(page)
   await page.getByRole('link', { name: 'Ver Funda de silicona' }).click()
   await expect(page.locator('.store-hero')).toHaveCount(0)
   await expect(page.getByRole('heading', { name: 'Funda de silicona', level: 1 })).toBeVisible()

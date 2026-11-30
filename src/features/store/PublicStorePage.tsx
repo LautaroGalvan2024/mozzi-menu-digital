@@ -75,6 +75,7 @@ export function PublicStorePage() {
   const location = useLocation()
   const navigationType = useNavigationType()
   const [params, setParams] = useSearchParams()
+  const productsRequested = params.get('ver') === 'productos' || location.hash === '#store-products'
   const cart = useCart()
   const { activateRestaurant, reconcileProducts } = cart
   const sectionParam = params.get('section')
@@ -96,7 +97,8 @@ export function PublicStorePage() {
       return sessionStorage.getItem(`mozzi:store-scroll:${restaurantSlug ?? ''}:${location.pathname}${location.search}`) !== null
     } catch { return true }
   })
-  const restored = useRef(false)
+  const productsRef = useRef<HTMLElement>(null)
+  const scrolledLocation = useRef<string | null>(null)
   const searchEdited = useRef(false)
   const pendingSearchNavigation = useRef<string | null>(null)
   const debouncedSearch = useDebouncedValue(search, 300)
@@ -105,6 +107,8 @@ export function PublicStorePage() {
   const offers = usePublicStoreCatalog(showMerchandising ? restaurantSlug : undefined, 'offers', '', '', 8)
   const featured = usePublicStoreCatalog(showMerchandising ? restaurantSlug : undefined, 'featured', '', '', 8)
   const categoryIsInvalid = Boolean(urlCategory && catalog.meta.data && !catalog.meta.data.categories.some(category => category.id === urlCategory))
+  const catalogReady = catalogMounted && !catalog.isLoading && Boolean(catalog.meta.data) && !categoryIsInvalid
+  const shelvesReady = !showMerchandising || (!offers.isLoading && !featured.isLoading)
   const filterKey = `${restaurantSlug ?? ''}:${section}:${urlCategory}:${debouncedSearch.trim()}`
   const [visibleState, setVisibleState] = useState({ key: filterKey, count: INITIAL_VISIBLE_GROUPS })
   const visibleCount = visibleState.key === filterKey ? visibleState.count : INITIAL_VISIBLE_GROUPS
@@ -151,6 +155,7 @@ export function PublicStorePage() {
   useEffect(() => {
     if (productId || !searchEdited.current || debouncedSearch !== search || debouncedSearch === urlQuery) return
     const next = new URLSearchParams(params)
+    next.delete('ver')
     if (debouncedSearch.trim()) next.set('q', debouncedSearch.trim()); else next.delete('q')
     searchEdited.current = false
     pendingSearchNavigation.current = debouncedSearch.trim()
@@ -167,23 +172,30 @@ export function PublicStorePage() {
     if (catalog.meta.data && cart.restaurantSlug === restaurantSlug && cart.channel === 'store') reconcileProducts(groups.flatMap(group => group.variants), new Date(storeNowMs))
   }, [catalog.groups, catalog.meta.data, cart.restaurantSlug, cart.channel, featured.groups, offers.groups, restaurantSlug, reconcileProducts, storeNowMs])
   useEffect(() => {
+    if (scrolledLocation.current === location.key) return
     if (productId) {
-      restored.current = false
+      scrolledLocation.current = location.key
       requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: 'instant' }))
       return
     }
-    if (restored.current) return
-    const state = location.state as { restoreScrollY?: number } | null
+    if (!catalogReady) return
+    const state = location.state as { restoreScrollY?: number; restoreCatalogScroll?: boolean } | null
     let stored: number | null = null
     try {
       const value = sessionStorage.getItem(`mozzi:store-scroll:${restaurantSlug ?? ''}:${location.pathname}${location.search}`)
       stored = value === null ? null : Number(value)
     } catch { /* Scrolling still works when storage is unavailable. */ }
     const target = typeof state?.restoreScrollY === 'number' ? state.restoreScrollY : stored
-    if (target === null || !Number.isFinite(target)) return
-    restored.current = true
-    requestAnimationFrame(() => window.scrollTo({ top: target, behavior: 'instant' }))
-  }, [location.pathname, location.search, location.state, productId, restaurantSlug])
+    const returning = state?.restoreCatalogScroll || (navigationType === 'POP' && location.key !== 'default')
+    if (productsRequested && !(returning && target !== null && Number.isFinite(target))) {
+      if (!shelvesReady || !productsRef.current) return
+      productsRef.current.focus({ preventScroll: true })
+      productsRef.current.scrollIntoView({ block: 'start', behavior: 'instant' })
+    } else if (target !== null && Number.isFinite(target)) {
+      window.scrollTo({ top: target, behavior: 'instant' })
+    }
+    scrolledLocation.current = location.key
+  }, [catalogReady, location.key, location.pathname, location.search, location.state, navigationType, productId, productsRequested, restaurantSlug, shelvesReady])
 
   if (categoryIsInvalid || catalog.isLoading || (productId && groupQuery.isLoading)) return <LoadingScreen label="Preparando la tienda…" />
   if (!catalog.meta.data) return <main className="page-shell py-16"><ErrorPanel title="Tienda no disponible">No encontramos una tienda publicada con esta dirección.<button className="button-secondary mt-4" onClick={() => void catalog.meta.refetch()}>Reintentar</button></ErrorPanel></main>
@@ -202,6 +214,8 @@ export function PublicStorePage() {
   const isCurrentCart = cart.channel === 'store' && cart.restaurantSlug === restaurant.slug
   const itemCount = isCurrentCart ? cart.itemCount : 0
   const storePath = commercePath(restaurant.slug, 'store')
+  const productsParams = new URLSearchParams(params)
+  productsParams.set('ver', 'productos')
   const currentPath = `${location.pathname}${location.search}`
   const detailState = { from: currentPath }
   const detailNavigation = location.state as { from?: string; selectedProductId?: string } | null
@@ -218,6 +232,7 @@ export function PublicStorePage() {
 
   function updateParams(changes: { q?: string; category?: string; section?: PublicStoreCatalogSection }) {
     const next = new URLSearchParams(params)
+    next.delete('ver')
     for (const [key, value] of Object.entries(changes)) { if (!value || value === 'all' && key === 'section') next.delete(key); else next.set(key, value) }
     setParams(next)
   }
@@ -236,7 +251,7 @@ export function PublicStorePage() {
     <a href="#store-catalog" className="store-skip-link">Ir a los productos</a><p className="sr-only" role="status" aria-live="polite">{announcement}</p>
     <header className={`store-header ${heroVisible ? 'store-header-landing' : 'store-header-compact'}`}><div className="page-shell">
       <div className="store-topbar"><Link to={storePath} className="store-identity"><span className="store-logo">{logo.src ? <img src={logo.src} srcSet={logo.srcSet} sizes="64px" decoding="async" alt="" /> : <Store aria-hidden />}</span><div className="min-w-0"><span className="store-eyebrow">Tienda online</span><span className="store-brand-name">{restaurant.tradeName}</span></div></Link><Link to={commercePath(restaurant.slug, 'store', '/carrito')} className="store-cart-link" aria-label={`Ver carrito, ${itemCount} productos`}><ShoppingBag aria-hidden /><span className="hidden sm:inline">Carrito</span><span className="store-cart-count">{itemCount}</span></Link></div>
-      {heroVisible ? <section className={`store-hero ${cover.src ? 'has-cover' : 'has-brand-fallback'} ${coverPortrait ? 'has-portrait-cover' : ''}`} aria-labelledby="store-title">{cover.src ? <div className="store-hero-media"><img className="store-hero-image" src={cover.src} srcSet={cover.srcSet} sizes="(min-width: 1160px) 1128px, calc(100vw - 2rem)" decoding="async" fetchPriority="high" alt="" onLoad={event => setCoverPortrait(event.currentTarget.naturalHeight > event.currentTarget.naturalWidth * 1.15)} /></div> : null}<div className="store-hero-panel"><div className="store-hero-copy"><h1 id="store-title">{restaurant.tradeName}</h1>{restaurant.description ? <p className="store-description">{restaurant.description}</p> : null}</div><div className="store-hero-information"><div className="store-attention"><span className={`store-order-status ${acceptsOrders ? 'is-available' : 'is-paused'}`}><span aria-hidden />{acceptsOrders ? 'Recibimos pedidos' : 'Pedidos pausados'}</span><button className="store-hours" onClick={() => setShowHours(true)}><Clock3 aria-hidden />{restaurant.isOpen ? 'Abierto ahora' : 'Ver horarios'}</button></div><div className="store-hero-footer"><div className="store-fulfillment">{restaurant.pickupEnabled ? <span><Store aria-hidden /><span>Retiro{restaurant.address ? <small>{restaurant.address}</small> : null}</span></span> : null}{restaurant.deliveryEnabled ? <span><Truck aria-hidden /><span>Envíos locales</span></span> : null}</div><a className="store-hero-cta" href="#store-products">Explorar productos<ArrowRight aria-hidden /></a></div></div></div></section> : null}
+      {heroVisible ? <section className={`store-hero ${cover.src ? 'has-cover' : 'has-brand-fallback'} ${coverPortrait ? 'has-portrait-cover' : ''}`} aria-labelledby="store-title">{cover.src ? <div className="store-hero-media"><img className="store-hero-image" src={cover.src} srcSet={cover.srcSet} sizes="(min-width: 1160px) 1128px, calc(100vw - 2rem)" decoding="async" fetchPriority="high" alt="" onLoad={event => setCoverPortrait(event.currentTarget.naturalHeight > event.currentTarget.naturalWidth * 1.15)} /></div> : null}<div className="store-hero-panel"><div className="store-hero-copy"><h1 id="store-title">{restaurant.tradeName}</h1>{restaurant.description ? <p className="store-description">{restaurant.description}</p> : null}</div><div className="store-hero-information"><div className="store-attention"><span className={`store-order-status ${acceptsOrders ? 'is-available' : 'is-paused'}`}><span aria-hidden />{acceptsOrders ? 'Recibimos pedidos' : 'Pedidos pausados'}</span><button className="store-hours" onClick={() => setShowHours(true)}><Clock3 aria-hidden />{restaurant.isOpen ? 'Abierto ahora' : 'Ver horarios'}</button></div><div className="store-hero-footer"><div className="store-fulfillment">{restaurant.pickupEnabled ? <span><Store aria-hidden /><span>Retiro{restaurant.address ? <small>{restaurant.address}</small> : null}</span></span> : null}{restaurant.deliveryEnabled ? <span><Truck aria-hidden /><span>Envíos locales</span></span> : null}</div><Link className="store-hero-cta" to={{ pathname: storePath, search: productsParams.toString() }}>Explorar productos<ArrowRight aria-hidden /></Link></div></div></div></section> : null}
     </div></header>
 
     <main id="store-catalog" className={`page-shell store-main ${productId ? 'store-main-detail' : hasFilters ? 'store-main-filtered' : ''} ${landing && categories.length > 0 && categories.every(category => !category.imagePath) ? 'store-main-category-labels' : ''}`} tabIndex={-1} aria-busy={!catalogMounted} style={catalogMounted ? undefined : { minHeight: '100vh' }}>
@@ -244,11 +259,11 @@ export function PublicStorePage() {
       {landing ? <Suspense fallback={null}><ActiveCampaignBanners slug={restaurant.slug} channel="store" /></Suspense> : null}
       {!productId && recovery ? <Link className="store-recovery" to={commercePath(restaurant.slug, 'store', '/pago')}><span className="store-recovery-icon"><ShoppingBag aria-hidden /></span><span><strong>Consultar mi última compra</strong><span>Revisá el estado del pedido y del pago.</span></span><ArrowRight aria-hidden /></Link> : null}
       {productId && catalog.isUpdating ? <p className="store-update-status" role="status">Actualizando productos y precios…</p> : null}{catalog.refreshError && catalog.pages.data ? <p className="store-update-status is-error" role="status">No pudimos actualizar ahora. Mostramos la última versión disponible.</p> : null}
-      {productId ? detailGroup ? <section aria-labelledby="store-product-title"><Link className="store-back" to={backPath}><ArrowLeft aria-hidden />Volver a productos</Link><StoreProductConfigurator group={detailGroup} categoryName={categories.find(category => category.id === detailGroup.categoryId)?.name} restaurant={restaurant} acceptsOrders={acceptsOrders} initialProductId={UUID.test(sharedVariant) ? sharedVariant : detailNavigation?.selectedProductId} onAdd={line => addLine(line, line.productName)} />{restaurant.pickupEnabled || restaurant.deliveryEnabled ? <div className="store-detail-delivery"><h2>Formas de entrega</h2><div>{restaurant.pickupEnabled ? <span><Store aria-hidden /><span><strong>Retiro en el local</strong>{restaurant.address ? <small>{restaurant.address}</small> : null}</span></span> : null}{restaurant.deliveryEnabled ? <span><Truck aria-hidden /><span><strong>Envíos locales</strong><small>Elegís la zona y ves el costo al finalizar.</small></span></span> : null}</div></div> : null}</section> : <ErrorPanel title="Producto no disponible" headingLevel={1}>Este producto ya no está en el catálogo. <Link className="underline" to={backPath}>Volver a la tienda</Link></ErrorPanel> : <>
+      {productId ? detailGroup ? <section aria-labelledby="store-product-title"><Link className="store-back" to={backPath} state={{ restoreCatalogScroll: true }}><ArrowLeft aria-hidden />Volver a productos</Link><StoreProductConfigurator group={detailGroup} categoryName={categories.find(category => category.id === detailGroup.categoryId)?.name} restaurant={restaurant} acceptsOrders={acceptsOrders} initialProductId={UUID.test(sharedVariant) ? sharedVariant : detailNavigation?.selectedProductId} onAdd={line => addLine(line, line.productName)} />{restaurant.pickupEnabled || restaurant.deliveryEnabled ? <div className="store-detail-delivery"><h2>Formas de entrega</h2><div>{restaurant.pickupEnabled ? <span><Store aria-hidden /><span><strong>Retiro en el local</strong>{restaurant.address ? <small>{restaurant.address}</small> : null}</span></span> : null}{restaurant.deliveryEnabled ? <span><Truck aria-hidden /><span><strong>Envíos locales</strong><small>Elegís la zona y ves el costo al finalizar.</small></span></span> : null}</div></div> : null}</section> : <ErrorPanel title="Producto no disponible" headingLevel={1}>Este producto ya no está en el catálogo. <Link className="underline" to={backPath} state={{ restoreCatalogScroll: true }}>Volver a la tienda</Link></ErrorPanel> : <>
         <section className="store-discovery" aria-label="Buscar en la tienda"><label className="store-search"><span className="sr-only">Buscar productos</span><Search aria-hidden /><input placeholder="¿Qué estás buscando?" value={search} onChange={event => editSearch(event.target.value)} /></label>{search ? <button className="store-clear-search" aria-label="Limpiar búsqueda" onClick={() => editSearch('')}><X aria-hidden /></button> : null}</section>
         {landing && categories.length ? <section className="store-category-showcase" aria-labelledby="store-category-title"><div className="store-section-heading"><div><h2 id="store-category-title">Comprá por categoría</h2></div></div><div className="store-category-track">{categories.map(category => { const image = responsiveAssetUrls(category.imagePath); return <button type="button" key={category.id} onClick={() => updateParams({ category: category.id })}><span className={`store-category-image ${image.src ? '' : 'is-icon'}`}>{image.src ? <img src={image.src} srcSet={image.srcSet} sizes="96px" loading="lazy" decoding="async" alt="" /> : <CategoryIconGraphic name={category.name} iconKey={categoryIcons[category.id] ?? null} />}</span><strong>{category.name}</strong></button> })}</div></section> : null}
         {landing ? <><ProductShelf id="store-offers-title" title="Ofertas para aprovechar" section="offers" groups={offers.groups} restaurant={restaurant} acceptsOrders={acceptsOrders} detailState={detailState} onOpen={rememberScroll} onSection={value => updateParams({ section: value })} onConfigure={setSelection} onAdd={addLine} /><ProductShelf id="store-featured-title" title="Productos destacados" section="featured" groups={featured.groups} restaurant={restaurant} acceptsOrders={acceptsOrders} detailState={detailState} onOpen={rememberScroll} onSection={value => updateParams({ section: value })} onConfigure={setSelection} onAdd={addLine} /></> : null}
-        <section id="store-products" className="store-products-section" aria-labelledby="store-products-title"><div className="store-catalog-heading"><div className="store-catalog-title">{activeCategory && !phrase ? <span className="store-catalog-icon"><CategoryIconGraphic name={activeCategory.name} iconKey={categoryIcons[activeCategory.id] ?? null} /></span> : null}<div><h2 id="store-products-title">{catalogTitle}</h2>{activeCategory?.description ? <p className="store-catalog-description">{activeCategory.description}</p> : null}</div></div><p className="store-result-count" role="status" aria-live="polite">{catalogUnavailable ? 'Catálogo no disponible' : searchPending ? <><LoaderCircle className="store-search-spinner" aria-hidden />Actualizando productos…</> : showingPrevious ? 'Mostramos los resultados anteriores' : <>Mostrando {visibleGroups.length} {visibleGroups.length === 1 ? 'producto' : 'productos'}</>}</p></div><div className="store-catalog-controls">{categories.length ? <StoreCategoryFilters categories={categories} selectedId={urlCategory} onSelect={category => updateParams({ category })} /> : null}{hasFilters ? <div className="store-active-filters"><p>{section === 'offers' ? 'Ofertas' : section === 'featured' ? 'Destacados' : urlCategory ? categories.find(category => category.id === urlCategory)?.name : 'Todos los productos'}{phrase ? <> · “{phrase}”</> : null}</p><button onClick={clearFilters}>Limpiar filtros<X aria-hidden /></button></div> : null}</div>
+        <section ref={productsRef} id="store-products" tabIndex={-1} className="store-products-section" aria-labelledby="store-products-title"><div className="store-catalog-heading"><div className="store-catalog-title">{activeCategory && !phrase ? <span className="store-catalog-icon"><CategoryIconGraphic name={activeCategory.name} iconKey={categoryIcons[activeCategory.id] ?? null} /></span> : null}<div><h2 id="store-products-title">{catalogTitle}</h2>{activeCategory?.description ? <p className="store-catalog-description">{activeCategory.description}</p> : null}</div></div><p className="store-result-count" role="status" aria-live="polite">{catalogUnavailable ? 'Catálogo no disponible' : searchPending ? <><LoaderCircle className="store-search-spinner" aria-hidden />Actualizando productos…</> : showingPrevious ? 'Mostramos los resultados anteriores' : <>Mostrando {visibleGroups.length} {visibleGroups.length === 1 ? 'producto' : 'productos'}</>}</p></div><div className="store-catalog-controls">{categories.length ? <StoreCategoryFilters categories={categories} selectedId={urlCategory} onSelect={category => updateParams({ category })} /> : null}{hasFilters ? <div className="store-active-filters"><p>{section === 'offers' ? 'Ofertas' : section === 'featured' ? 'Destacados' : urlCategory ? categories.find(category => category.id === urlCategory)?.name : 'Todos los productos'}{phrase ? <> · “{phrase}”</> : null}</p><button onClick={clearFilters}>Limpiar filtros<X aria-hidden /></button></div> : null}</div>
           {visibleGroups.length ? <><div className={`store-grid ${visibleGroups.length === 1 ? 'is-single' : ''} ${showingPrevious ? 'is-updating' : ''}`} aria-busy={searchPending}>{visibleGroups.map(group => <ProductCard key={group.id} group={group} section={section} restaurant={restaurant} acceptsOrders={acceptsOrders} detailState={detailState} onOpen={rememberScroll} onConfigure={setSelection} onAdd={addLine} />)}</div>{hasMoreProducts && !searchPending && !showingPrevious ? <div className="store-load-more"><button type="button" className="button-secondary" disabled={catalog.pages.isFetchingNextPage} onClick={loadMoreProducts}>{catalog.pages.isFetchingNextPage ? 'Cargando…' : 'Ver más productos'}</button></div> : null}</> : catalogUnavailable ? <ErrorPanel title="No pudimos cargar los productos" action={<button type="button" className="button-secondary" onClick={() => void catalog.pages.refetch()}>Reintentar</button>}>Revisá tu conexión e intentá nuevamente.</ErrorPanel> : searchPending ? <div className="store-results-loading" role="status"><LoaderCircle className="store-search-spinner" aria-hidden /><span>Buscando productos…</span></div> : <section className="store-empty" aria-labelledby="store-empty-title"><span className="store-empty-icon">{hasFilters ? <Search aria-hidden /> : <Package aria-hidden />}</span><h3 id="store-empty-title">{hasFilters ? 'No encontramos productos' : 'El catálogo está en preparación'}</h3><p>{hasFilters ? 'Probá con otro nombre o explorá todas las categorías.' : 'Este comercio todavía no tiene productos publicados.'}</p>{hasFilters ? <button className="button-secondary" onClick={clearFilters}>Ver todos los productos<ArrowRight aria-hidden /></button> : null}</section>}
         </section>
       </>}
