@@ -1735,6 +1735,10 @@ export type Database = {
         Args: { p_restaurant_id: string; p_expected_revision: string; p_group_ids: string[] }
         Returns: undefined
       }
+      submit_catalog_import: {
+        Args: { p_restaurant_id: string; p_rows: Json; p_mode: string }
+        Returns: Json
+      }
       get_product_save_result: {
         Args: { p_restaurant_id: string; p_operation_id: string }
         Returns: Json

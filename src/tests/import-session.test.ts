@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { latestImportSession, persistImportSession, prepareImportSession, withImportSubmission, type ImportSession } from '../lib/import-session'
+import { latestImportSession, persistImportSession, prepareImportSession, reviewedImportOptions, withImportSubmission, type ImportSession } from '../lib/import-session'
 import { parseImportSheets } from '../lib/import-products'
 
 const data = parseImportSheets({ Productos: [['nombre', 'categoria', 'precio'], ['Uno', 'Cat', '100']] })
@@ -13,6 +13,17 @@ describe('recoverable catalog import identities', () => {
       return pending
     })
     Object.defineProperty(navigator, 'locks', { configurable: true, value: { request } })
+  })
+  it('preserves existing extra prices on new protected reviews and replays earlier payloads exactly', async () => {
+    const option = { groupCode: 'G1', optionCode: 'O1', name: 'Queso', priceDeltaCents: 2400, sortOrder: 0, active: true }
+    const session = await prepareImportSession('restaurant-a', { ...data, options: [option] }, 'create_or_update', 'catalogo.xlsx')
+    expect(reviewedImportOptions(session)).toEqual([option])
+    session.priceReview = { useFilePrices: false, existing: {} }
+    expect(reviewedImportOptions(session)).toEqual([option])
+    session.priceReview.protectOptionPrices = true
+    expect(reviewedImportOptions(session)).toEqual([{ ...option, preserveExistingPrice: true }])
+    session.priceReview.useFilePrices = true
+    expect(reviewedImportOptions(session)).toEqual([option])
   })
   it('reuses the same persisted operation after reload, rename and mode change', async () => {
     const first = await prepareImportSession('restaurant-a', data, 'create_only', 'catalogo.xlsx')

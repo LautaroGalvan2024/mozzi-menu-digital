@@ -14,7 +14,7 @@ import { readImportFile, MAX_SPREADSHEET_BYTES } from '../../lib/import-file'
 import { detectImportMapping, normalizeImportMapping, type ImportMapping } from '../../lib/import-mapping'
 import { applyImportProfile, listImportProfiles, matchImportProfile } from '../../lib/import-profiles'
 import { buildImportReview, loadImportCatalog } from '../../lib/import-review'
-import { importResultSchema, latestImportSession, persistImportSession, prepareImportSession, rejectImportSession, reviewedImportProducts, withImportSubmission, type ImportMode, type ImportResult, type ImportSession } from '../../lib/import-session'
+import { importResultSchema, latestImportSession, persistImportSession, prepareImportSession, rejectImportSession, rejectedImportReceipt, reviewedImportOptions, reviewedImportProducts, withImportSubmission, type ImportMode, type ImportResult, type ImportSession } from '../../lib/import-session'
 import { downloadBlob, importResultWorkbook, importWorkbook } from '../../lib/import-workbook'
 import { supabase } from '../../lib/supabase/client'
 import { useRestaurantScope } from '../restaurants/RestaurantScope'
@@ -35,10 +35,11 @@ const edgeErrorSchema = z.object({
     code: z.string().regex(/^[A-Z0-9_]+$/).max(80),
     message: z.string().min(1).max(300),
     details: z.object({
+      rejection: rejectedImportReceipt.optional(),
       fields: z.array(z.object({
         path: z.string().max(160),
         message: z.string().min(1).max(300),
-      })).max(50),
+      })).max(50).optional(),
     }).optional(),
   }),
 })
@@ -298,17 +299,33 @@ export function ImportProductsPage() {
           }
           setProgress({ current: 0, total: data.products.length, label: 'Validando productos' })
         }
+        async function resetRejected(code: string, replacementBatchId?: string) {
+          const next = await rejectImportSession(restaurantId, activeSession.batchId, replacementBatchId)
+          if (currentRestaurant.current !== restaurantId) return
+          applySession(next, next.submitted)
+          if (next.submitted) return
+          setCatalogRevision(revision => revision + 1)
+          setUseFilePrices(false)
+          setError(code === 'IMPORT_REVIEW_CHANGED'
+            ? 'Ninguna fila se aplicó. Revisá los valores actualizados antes de confirmar de nuevo.'
+            : 'El servidor rechazó la importación sin guardar cambios. Podés corregir el archivo o el modo y volver a importar.')
+        }
         let recoveredResult: unknown = null
         const wasSubmitted = activeSession.submitted
         if (wasSubmitted) {
           const recovery = await supabase.rpc('get_catalog_import_result', { p_restaurant_id: restaurantId, p_batch_id: activeSession.batchId })
           if (recovery.error) throw new Error('No pudimos consultar el resultado anterior. Conservamos el mismo lote para reintentar.')
+          const rejection = rejectedImportReceipt.safeParse(recovery.data)
+          if (rejection.success && rejection.data.batchId === activeSession.batchId) {
+            await resetRejected(rejection.data.code, rejection.data.replacementBatchId)
+            return
+          }
           recoveredResult = recovery.data
         }
         if (!wasSubmitted && reviewsExisting) {
           if (!catalogReview || catalogReview.counts.review) throw new Error('Falta revisar los productos actuales.')
           activeSession.priceReview = {
-            useFilePrices,
+            useFilePrices, protectOptionPrices: true,
             existing: Object.fromEntries(catalogReview.rows.flatMap(row => row.existing
               ? [[row.rowRef, { id: row.existing.id, revision: row.existing.edit_revision, base: row.existing.base_price_cents }]] : [])),
           }
@@ -318,7 +335,7 @@ export function ImportProductsPage() {
         const { data: response, error: invokeError } = recoveredResult
           ? { data: recoveredResult, error: null }
           : await supabase.functions.invoke('import-products', {
-            body: { restaurantId, batchId: activeSession.batchId, mode: activeSession.mode, products: reviewedImportProducts(activeSession), groups: activeSession.data.groups, options: activeSession.data.options },
+            body: { restaurantId, batchId: activeSession.batchId, mode: activeSession.mode, products: reviewedImportProducts(activeSession), groups: activeSession.data.groups, options: reviewedImportOptions(activeSession) },
           })
         if (invokeError) {
           let reported: ServerError[] = [{
@@ -327,11 +344,14 @@ export function ImportProductsPage() {
           }]
           const context = (invokeError as { context?: unknown }).context
           let confirmedRejection = false
+          let replacementBatchId: string | undefined
           if (context instanceof Response) {
             try {
               const payload = edgeErrorSchema.safeParse(await context.clone().json())
               if (payload.success) {
-                confirmedRejection = (!wasSubmitted && MODE_REJECTION_STATUS[payload.data.error.code] === context.status) ||
+                const receipt = payload.data.error.details?.rejection
+                if (receipt?.batchId === activeSession.batchId && context.status >= 400 && context.status < 500) replacementBatchId = receipt.replacementBatchId
+                confirmedRejection = !!replacementBatchId || (!wasSubmitted && MODE_REJECTION_STATUS[payload.data.error.code] === context.status) ||
                   (payload.data.error.code === 'IMPORT_REVIEW_CHANGED' && context.status === 409)
                 const fields = payload.data.error.details?.fields ?? []
                 reported = fields.length
@@ -348,18 +368,7 @@ export function ImportProductsPage() {
           }
           if (currentRestaurant.current === restaurantId) setServerErrors(reported)
           if (confirmedRejection) {
-            const rejected = await rejectImportSession(restaurantId, activeSession.batchId)
-            if (rejected.submitted) throw invokeError
-            if (currentRestaurant.current !== restaurantId) return
-            setSession(rejected)
-            setRecovered(false)
-            if (reported.some(failure => failure.code === 'IMPORT_REVIEW_CHANGED')) {
-              setCatalogRevision(revision => revision + 1)
-              setUseFilePrices(false)
-              setError('Ninguna fila se aplicó. Revisá los valores actualizados antes de confirmar de nuevo.')
-              return
-            }
-            setError('El servidor rechazó la importación sin guardar cambios. Podés corregir el modo y volver a importar.')
+            await resetRejected(reported[0]?.code ?? '', replacementBatchId)
             return
           }
           throw invokeError
@@ -505,8 +514,8 @@ export function ImportProductsPage() {
         <label className="mt-2 flex items-start gap-2"><input type="checkbox" checked={useFilePrices} disabled={busy}
           onChange={event => setUseFilePrices(event.target.checked)} /> Usar los precios y las promociones de la planilla en los productos existentes</label>
         <p className="mt-2 text-sm">{useFilePrices
-          ? 'Se aplicarán el precio base y las columnas de promoción relacionadas. Una celda de promoción vacía en una columna relacionada quita ese valor.'
-          : 'Se conservarán el precio base y la promoción de los productos existentes. Los nuevos toman los importes de la planilla.'}</p>
+          ? 'Se aplicarán el precio base, los importes de los adicionales y las columnas de promoción relacionadas. Una celda de promoción vacía en una columna relacionada quita ese valor.'
+          : 'Se conservarán el precio base, la promoción y el precio de cada adicional existente. Los productos y adicionales nuevos toman los importes de la planilla.'}</p>
         <details className="mt-3 text-sm"><summary>Comparar los precios del catálogo con el archivo</summary>
           <ul className="mt-2 max-h-72 overflow-y-auto">{catalogReview.rows.map((row, index) => {
             const product = data.products[index]

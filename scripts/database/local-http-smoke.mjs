@@ -279,7 +279,19 @@ async function main() {
     const edgeReplay = accepted(await http('/functions/v1/import-products', { token: admin.token, body: edgeImport, headers: { Origin: origin } }), 'Edge import replay')
     check(edgeReplay.batchId === batch && edgeReplay.products?.[0]?.id === imported.products[0].id, 'Edge import response lost batch/product identity')
     denied(await http('/functions/v1/import-products', { token: manager.token, body: edgeImport, headers: { Origin: origin } }), 'Edge manager import')
-    pass('Edge validates real Auth session, imports through user RPC and denies manager')
+    const stale = { ...edgeImport, batchId: randomUUID(), products: [{ ...products[0], id: product, expectedProduct: { id: product, revision: 0 } }] }
+    const submitStale = () => http('/functions/v1/import-products', { token: admin.token, body: stale, headers: { Origin: origin } })
+    const firstRejection = await submitStale()
+    const receipt = firstRejection.data?.error?.details?.rejection
+    check(firstRejection.status === 409 && receipt?.code === 'IMPORT_REVIEW_CHANGED' && receipt.batchId === stale.batchId
+      && !!receipt.replacementBatchId && receipt.replacementBatchId !== stale.batchId, 'Missing terminal Edge import receipt')
+    const lookup = accepted(await rpc('get_catalog_import_result', { p_restaurant_id: a, p_batch_id: stale.batchId }, admin.token), 'recover rejected import')
+    const retry = await submitStale()
+    check(retry.status === 409 && retry.data?.error?.details?.rejection?.replacementBatchId === receipt.replacementBatchId
+      && lookup?.replacementBatchId === receipt.replacementBatchId, 'Network replay must recover the same replacement batch')
+    const persisted = accepted(await http(`/rest/v1/products?select=base_price_cents&id=eq.${product}`, { method: 'GET', token: admin.token }), 'read rejected SKU')
+    check(persisted[0]?.base_price_cents === 1000, 'Rejected import changed the SKU price')
+    pass('Edge validates Auth, preserves prices, recovers successful or rejected imports and denies manager')
   }
 
   if (withEdge) {

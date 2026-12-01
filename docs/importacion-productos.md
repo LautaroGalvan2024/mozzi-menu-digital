@@ -27,7 +27,7 @@ Las cargas de imágenes guardan sus intentos antes de asociar cada archivo al pr
 
 ## Actualizaciones frecuentes
 
-Al actualizar SKU existentes, el importador conserva por defecto el precio base y la promoción del catálogo. Para reemplazarlos, abrí **Comparar los precios del catálogo con el archivo** y marcá **Usar los precios y las promociones de la planilla en los productos existentes**. Si otra persona cambia un producto después de la revisión, el lote se detiene completo y pide revisar los nuevos valores. Los productos nuevos toman los importes de la planilla. [Auditoría y reglas de precios](AUDITORIA_PRECIOS_PROMOCIONES.md)
+Al actualizar SKU existentes, el importador conserva por defecto el precio base, la promoción y los importes de los adicionales existentes. Para reemplazarlos, abrí **Comparar los precios del catálogo con el archivo** y marcá **Usar los precios y las promociones de la planilla en los productos existentes**. Los productos y adicionales nuevos toman los importes de la planilla. Si otra persona cambia un producto después de la revisión, el lote se detiene completo. Al recuperar un rechazo confirmado, se puede revisar el catálogo actualizado y preparar otro intento. [Auditoría y reglas de precios](AUDITORIA_PRECIOS_PROMOCIONES.md)
 
 Conservar siempre la misma columna como Código / SKU. Los códigos identifican productos dentro del comercio; los nombres no se usan para buscar coincidencias. Los códigos de barras pueden funcionar como SKU. Si el archivo sólo tiene una referencia interna estable, se puede relacionar esa columna con Código / SKU.
 

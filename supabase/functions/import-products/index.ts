@@ -6,6 +6,13 @@ import { importProductsSchema, parseInput } from "../_shared/schemas.ts";
 
 const MAX_BODY_BYTES = 2 * 1_024 * 1_024;
 
+const rejectedReceiptSchema = z.object({
+  status: z.literal("rejected"),
+  code: z.string(),
+  batchId: z.string().uuid(),
+  replacementBatchId: z.string().uuid(),
+});
+
 const importResultSchema = z.object({
   batchId: z.string().uuid().optional(),
   summary: z.object({
@@ -65,12 +72,19 @@ serve({
     }[input.mode];
 
     // The user-scoped client preserves auth.uid(); the RPC repeats tenant/role checks.
-    const { data, error } = await actor.client.rpc("import_products_batch", {
+    const { data, error } = await actor.client.rpc("submit_catalog_import", {
       p_restaurant_id: input.restaurantId,
       p_rows: rows,
       p_mode: rpcMode,
     });
     if (error) throw databaseApiError(error);
+    const rejection = rejectedReceiptSchema.safeParse(data);
+    if (rejection.success && rejection.data.batchId === input.batchId) {
+      const problem = databaseApiError({ code: "", message: rejection.data.code });
+      throw new ApiError(problem.status, problem.code, problem.message, {
+        rejection: rejection.data,
+      });
+    }
     const parsed = importResultSchema.safeParse(data);
     if (!parsed.success) throw new Error("Invalid import_products_batch response");
 

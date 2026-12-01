@@ -25,6 +25,7 @@ export interface ImportSession {
 
 const priceReviewSchema = z.object({
   useFilePrices: z.boolean(),
+  protectOptionPrices: z.literal(true).optional(),
   existing: z.record(z.string(), z.object({
     id: z.string().uuid(), revision: z.number().int().safe().nonnegative(), base: z.number().int().safe().nonnegative(),
   })),
@@ -43,6 +44,16 @@ export function reviewedImportProducts(session: ImportSession) {
     return { ...rest, basePriceCents: match.base, expectedProduct }
   })
 }
+
+export function reviewedImportOptions(session: ImportSession) {
+  return session.priceReview?.protectOptionPrices && !session.priceReview.useFilePrices
+    ? session.data.options.map(option => ({ ...option, preserveExistingPrice: true }))
+    : session.data.options
+}
+
+export const rejectedImportReceipt = z.object({
+  status: z.literal('rejected'), batchId: z.string().uuid(), replacementBatchId: z.string().uuid(), code: z.string(),
+})
 
 const key = (restaurantId: string) => `catalog-import:v1:${restaurantId}`
 interface ImportReceipt {
@@ -184,9 +195,10 @@ export async function withImportSubmission<T>(restaurantId: string, session: Imp
   return withImportLock(`catalog-import-submit:${restaurantId}:${session.batchId}`, async () => callback(await persistImportSession(restaurantId, session)))
 }
 
-// Only after an authoritative rollback on a previously unsubmitted batch, inside
-// withImportSubmission. Ambiguous attempts and idempotency conflicts must stay submitted.
-export async function rejectImportSession(restaurantId: string, batchId: string): Promise<ImportSession> {
+// The caller holds the submission lock. A durable rejection can replace an
+// earlier uncertain attempt. A response without a durable receipt may only
+// reopen a batch when the caller verified that its rollback is definitive.
+export async function rejectImportSession(restaurantId: string, batchId: string, replacementBatchId?: string): Promise<ImportSession> {
   return withImportLock(`catalog-import:${restaurantId}`, async () => {
     const store = readStore(restaurantId)
     const saved = store.sessions[batchId]
@@ -199,6 +211,21 @@ export async function rejectImportSession(restaurantId: string, batchId: string)
       return completed
     }
     if (!saved) throw new Error('No pudimos recuperar el registro local de la importación.')
+    if (replacementBatchId && !saved.result) {
+      // A delayed tab gets the same replacement UUID from PostgreSQL. Preserve
+      // that replacement's receipt or pending state if another tab already used it.
+      const receipt = store.receipts[replacementBatchId]
+      const prior = store.sessions[replacementBatchId] ?? receipt
+      const replacement: ImportSession = prior
+        ? 'data' in prior ? prior : { ...prior, data: saved.data, images: {} }
+        : { ...saved, batchId: replacementBatchId, submitted: false }
+      if (!prior) delete replacement.priceReview
+      if (receipt) await verifyReceiptData(receipt, replacement.data)
+      delete store.sessions[batchId]
+      store.order = store.order.filter(id => id !== batchId)
+      await writeSession(restaurantId, store, replacement)
+      return replacement
+    }
     const rejected = saved.result ? saved : { ...saved, submitted: false }
     if (!saved.result) delete rejected.priceReview
     await writeSession(restaurantId, store, rejected)

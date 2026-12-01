@@ -271,6 +271,7 @@ const importGroupSchema = z.object({
 });
 
 const importOptionSchema = z.object({
+  preserveExistingPrice: z.literal(true).optional(),
   groupCode: singleLine(80),
   optionCode: singleLine(80),
   name: singleLine(120),
