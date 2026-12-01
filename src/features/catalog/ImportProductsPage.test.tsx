@@ -139,7 +139,7 @@ describe('catalog import file state', () => {
     [422, 'IMPORT_PRODUCT_NOT_FOUND', 'update_only'],
   ])('allows an explicit mode correction after atomic HTTP %s / %s rollback', async (status, code, rejectedMode) => {
     const user = userEvent.setup()
-    if (rejectedMode === 'update_only') mocks.loadCatalog.mockResolvedValue([{ id: '10000000-0000-4000-8000-000000000002', restaurant_id: '10000000-0000-4000-8000-000000000001', code: 'P-1', deleted_at: null }])
+    if (rejectedMode === 'update_only') mocks.loadCatalog.mockResolvedValue([{ id: '10000000-0000-4000-8000-000000000002', restaurant_id: '10000000-0000-4000-8000-000000000001', code: 'P-1', deleted_at: null, edit_revision: 7, base_price_cents: 9900, promotional_price_cents: null }])
     mocks.invoke.mockResolvedValueOnce({ data: null, error: { context: new Response(JSON.stringify({ error: { code, message: 'El modo elegido no permite importar esta fila.' } }), { status }) } })
       .mockImplementationOnce((_name, request) => Promise.resolve({ data: {
         batchId: request.body.batchId, summary: { created: 0, updated: 1, skipped: 0 }, errors: [],

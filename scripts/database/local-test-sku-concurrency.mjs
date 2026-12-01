@@ -93,8 +93,13 @@ async function race(firstSql, secondSql, rollback = false) {
   }
 }
 
-const manual = (id, code) => `select 'RESULT:' || public.save_product_catalog(${literal(restaurant)},
- ${literal(JSON.stringify({ id, ...(code === undefined ? {} : { code }), categoryId: category, name: 'Synthetic race product', basePriceCents: 1000 }))}::jsonb,'[]'::jsonb)::text;`
+const reviewedRevision = id => {
+  const value = query(`select edit_revision from public.products where id=${literal(id)};`)
+  return value ? Number(value) : null
+}
+const manual = (id, code, operation = randomUUID()) => `select 'RESULT:' || public.save_product_catalog_with_stock(${literal(restaurant)},
+ ${literal(JSON.stringify({ id, ...(code === undefined ? {} : { code }), categoryId: category, name: 'Synthetic race product',
+   basePriceCents: 1000, expectedRevision: reviewedRevision(id) }))}::jsonb,'[]'::jsonb,'{}','{}',${literal(operation)})::text;`
 const batch = (id, overrides = {}) => ({ batchId: id, products: [{ rowRef: '2', name: 'Synthetic race import', category: 'Race', basePriceCents: 1000, ...overrides }] })
 const imported = payload => `select 'RESULT:' || public.import_products_batch(${literal(restaurant)},${literal(JSON.stringify(payload))}::jsonb,'upsert')::text;`
 const reports = []
@@ -108,7 +113,8 @@ insert into public.categories(id,restaurant_id,name,slug) values(${literal(categ
 commit;`)
 {
   const stableId = randomUUID()
-  const [manualFirst, manualSecond] = await race(manual(stableId), manual(stableId))
+  const sameDraft = manual(stableId)
+  const [manualFirst, manualSecond] = await race(sameDraft, sameDraft)
   assert.equal(manualFirst.code, manualSecond.code)
   assert.equal(manualFirst.productId, manualSecond.productId)
   assert.equal(query(`select count(*) from public.products where id=${literal(stableId)};`), '1')
@@ -129,12 +135,13 @@ commit;`)
   }
 
   const changedCode = `EDIT-${randomUUID().slice(0, 8)}`
-  const [edited, importedAfterEdit] = await race(manual(stableId, changedCode), imported(batch(randomUUID(), { id: stableId })))
-  assert.equal(edited.code, changedCode)
+  const review = () => batch(randomUUID(), { id: stableId, expectedProduct: { id: stableId, revision: reviewedRevision(stableId) } })
+  await assert.rejects(race(manual(stableId, changedCode), imported(review())), /IMPORT_REVIEW_CHANGED/)
+  const importedAfterEdit = parseResult(query(`begin;${auth}\n${imported(review())}\ncommit;`))
   assert.equal(importedAfterEdit.products[0].code, changedCode)
   assert.equal(importedAfterEdit.products[0].id, stableId)
   assert.equal(importedAfterEdit.summary.updated, 1)
-  reports.push('concurrent code RPC and UUID import: common lock order, same UUID and preserved new code')
+  reports.push('concurrent code edit invalidates import preview; freshly reviewed import preserves the new code')
 
   const [differentFirst, differentSecond] = await race(manual(randomUUID()), manual(randomUUID()))
   assert.notEqual(differentFirst.code, differentSecond.code)

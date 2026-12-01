@@ -79,6 +79,7 @@ interface CartContextValue {
   restaurantSlug: string | null
   lines: CartLine[]
   itemCount: number
+  priceChanges: string[]
   subtotalCents: number
   activateRestaurant: (slug: string, channel?: CommerceChannel) => void
   reconcileProducts: (products: readonly PublicProduct[], serverNow?: Date) => void
@@ -194,7 +195,7 @@ export function reconcileCartLines(
 export function CartProvider({ children }: PropsWithChildren) {
   const [restaurantSlug, setRestaurantSlug] = useState<string | null>(null)
   const [channel, setChannel] = useState<CommerceChannel>('menu')
-  const [lines, setLines] = useState<CartLine[]>([])
+  const [{ lines, priceChanges }, setCart] = useState<{ lines: CartLine[]; priceChanges: string[] }>({ lines: [], priceChanges: [] })
   const pricingClock = useRef<{
     restaurantSlug: string
     channel: CommerceChannel
@@ -204,7 +205,7 @@ export function CartProvider({ children }: PropsWithChildren) {
 
   const persist = useCallback(
     (next: CartLine[]) => {
-      setLines(next)
+      setCart({ lines: next, priceChanges: [] })
       if (restaurantSlug) {
         try {
           localStorage.setItem(storageKey(restaurantSlug, channel), JSON.stringify(next))
@@ -225,9 +226,15 @@ export function CartProvider({ children }: PropsWithChildren) {
     const pricingNow = serverNow ?? (clock && clock.restaurantSlug === restaurantSlug && clock.channel === channel
       ? new Date(clock.serverAtMs + Math.max(0, Date.now() - clock.clientAtMs))
       : new Date())
-    setLines((current) => {
-      const next = reconcileCartLines(current, products, pricingNow)
-      if (JSON.stringify(next) === JSON.stringify(current)) return current
+    setCart((current) => {
+      const next = reconcileCartLines(current.lines, products, pricingNow)
+      if (JSON.stringify(next) === JSON.stringify(current.lines)) return current
+      const priorByKey = new Map(current.lines.map(line => [line.key, line]))
+      const changed = new Set(current.priceChanges)
+      for (const line of next) {
+        const before = priorByKey.get(line.key)
+        if (before && before.quantity === line.quantity && calculateCartLineTotal(before) !== calculateCartLineTotal(line)) changed.add(line.productName)
+      }
       if (restaurantSlug) {
         try {
           localStorage.setItem(storageKey(restaurantSlug, channel), JSON.stringify(next))
@@ -235,7 +242,7 @@ export function CartProvider({ children }: PropsWithChildren) {
           // Keep the in-memory cart usable when storage is disabled or full.
         }
       }
-      return next
+      return { lines: next, priceChanges: [...changed] }
     })
   }, [restaurantSlug, channel])
 
@@ -243,7 +250,7 @@ export function CartProvider({ children }: PropsWithChildren) {
     () => ({
       restaurantSlug,
       channel,
-      lines,
+      lines, priceChanges,
       itemCount: lines.reduce((sum, line) => sum + line.quantity, 0),
       subtotalCents: lines.reduce(
         (sum, line) => sum + calculateCartLineTotal(line),
@@ -253,7 +260,7 @@ export function CartProvider({ children }: PropsWithChildren) {
         if (slug === restaurantSlug && nextChannel === channel) return
         setRestaurantSlug(slug)
         setChannel(nextChannel)
-        setLines(readCart(slug, nextChannel))
+        setCart({ lines: readCart(slug, nextChannel), priceChanges: [] })
       },
       reconcileProducts,
       addLine: (line) => persist(addOrMergeCartLine(lines, line)),
@@ -269,7 +276,7 @@ export function CartProvider({ children }: PropsWithChildren) {
       removeLine: (key) => persist(lines.filter((line) => line.key !== key)),
       clear: () => persist([]),
     }),
-    [lines, persist, reconcileProducts, restaurantSlug, channel],
+    [lines, priceChanges, persist, reconcileProducts, restaurantSlug, channel],
   )
   return <CartContext.Provider value={value}>{children}</CartContext.Provider>
 }

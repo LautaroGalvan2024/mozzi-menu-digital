@@ -33,15 +33,24 @@ export function formatMoney(
   currencyCode = 'ARS',
   locale = 'es-AR',
 ) {
+  const integer = typeof amountCents === 'string' && /^-?\d+$/.test(amountCents) ? amountCents : String(cents(amountCents))
+  const negative = integer.startsWith('-') ? '-' : ''
+  const digits = integer.replace(/^-/, '').padStart(3, '0')
+  const decimal = `${negative}${digits.slice(0, -2)}.${digits.slice(-2)}` as `${number}`
   return new Intl.NumberFormat(locale, {
     style: 'currency',
     currency: currencyCode,
     maximumFractionDigits: 2,
-  }).format(cents(amountCents) / 100)
+  }).format(decimal)
+}
+
+export function serializableCents(amount: bigint): number | string {
+  const numeric = Number(amount)
+  return Number.isSafeInteger(numeric) ? numeric : amount.toString()
 }
 
 export function roundBasisPoints(amountCents: number, basisPoints: number) {
-  return Math.round((amountCents * basisPoints) / 10_000)
+  return serializableCents((BigInt(amountCents) * BigInt(basisPoints) + 5000n) / 10000n)
 }
 
 export function currentProductPrice(

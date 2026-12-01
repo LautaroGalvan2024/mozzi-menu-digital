@@ -52,7 +52,8 @@ select is(public.claim_order((select action_id from inventory_test_orders where 
 -- This SKU is explicitly counted before the frozen count; archived initialized
 -- balances stay mandatory even though the older order itself remains untracked.
 select public.save_product_catalog_with_stock('2d000000-0000-4000-8000-000000000001',
-  '{"id":"4d000000-0000-4000-8000-000000000001","categoryId":"3d000000-0000-4000-8000-000000000001","name":"Product A","basePriceCents":100}',
+  '{"id":"4d000000-0000-4000-8000-000000000001","categoryId":"3d000000-0000-4000-8000-000000000001","name":"Product A","basePriceCents":100}'::jsonb ||
+    jsonb_build_object('expectedRevision',(select edit_revision from public.products where id='4d000000-0000-4000-8000-000000000001')),
   '[]','{}','{}',extensions.gen_random_uuid(),'{"onHand":"0","expectedVersion":null}');
 update public.products set deleted_at=now(),active=false where id='4d000000-0000-4000-8000-000000000001';
 select is((select item->>'archived' from jsonb_array_elements(public.get_inventory('2d000000-0000-4000-8000-000000000001')->'items') item where item->>'productId'='4d000000-0000-4000-8000-000000000001'),'true','archived SKU in accepted legacy order remains visible before initial count');

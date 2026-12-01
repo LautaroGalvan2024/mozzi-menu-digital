@@ -19,6 +19,8 @@ describe('money', () => {
   })
   it('rounds basis points consistently to the nearest cent', () => {
     expect(roundBasisPoints(10_005, 150)).toBe(150)
+    expect(roundBasisPoints(99_999_999_995_132, 9999)).toBe(99_989_999_995_132)
+    expect(estimateAdjustment({ ...method, adjustmentType: 'surcharge', adjustmentBps: 50_000 }, 3_099_999_999_999_999, 0)).toBe('15499999999999995')
     expect(estimateAdjustment(method, 10_005, 0)).toBe(-1001)
   })
   it('applies fixed and percentage adjustments to the configured scope', () => {
@@ -33,5 +35,6 @@ describe('money', () => {
   })
   it('formats currency without floating-point calculations', () => {
     expect(formatMoney(123456, 'ARS', 'es-AR')).toContain('1.234,56')
+    expect(formatMoney('18599999999999999', 'ARS', 'es-AR')).toContain('185.999.999.999.999,99')
   })
 })

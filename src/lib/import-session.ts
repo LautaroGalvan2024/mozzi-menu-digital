@@ -18,8 +18,30 @@ export interface ImportSession {
   mode: ImportMode
   data: ImportData
   submitted: boolean
+  priceReview?: ImportPriceReview
   result?: ImportResult
   images: Record<string, ImportImageAttempt>
+}
+
+const priceReviewSchema = z.object({
+  useFilePrices: z.boolean(),
+  existing: z.record(z.string(), z.object({
+    id: z.string().uuid(), revision: z.number().int().safe().nonnegative(), base: z.number().int().safe().nonnegative(),
+  })),
+})
+type ImportPriceReview = z.infer<typeof priceReviewSchema>
+
+export function reviewedImportProducts(session: ImportSession) {
+  if (!session.priceReview) return session.data.products
+  const review = session.priceReview
+  return session.data.products.map(product => {
+    const match = Object.hasOwn(review.existing, product.rowRef) ? review.existing[product.rowRef] : undefined
+    if (!match) return { ...product, expectedProduct: null }
+    const expectedProduct = { id: match.id, revision: match.revision }
+    if (review.useFilePrices) return { ...product, expectedProduct }
+    const { promotionalPriceCents: _promo, promotionStartsAt: _start, promotionEndsAt: _end, ...rest } = product
+    return { ...rest, basePriceCents: match.base, expectedProduct }
+  })
 }
 
 const key = (restaurantId: string) => `catalog-import:v1:${restaurantId}`
@@ -41,6 +63,7 @@ interface SessionStore {
 }
 
 const sessionSchema = z.object({
+  priceReview: priceReviewSchema.optional(),
   batchId: z.string().uuid(), fingerprint: z.string().length(64), contentFingerprint: z.string().length(64), fileName: z.string(),
   mode: z.enum(['create_or_update', 'create_only', 'skip_existing', 'update_only']), submitted: z.boolean(), result: importResultSchema.optional(),
   images: z.record(z.string(), z.object({ path: z.string(), expectedPath: z.string().nullable(), associated: z.boolean() })),
@@ -177,6 +200,7 @@ export async function rejectImportSession(restaurantId: string, batchId: string)
     }
     if (!saved) throw new Error('No pudimos recuperar el registro local de la importación.')
     const rejected = saved.result ? saved : { ...saved, submitted: false }
+    if (!saved.result) delete rejected.priceReview
     await writeSession(restaurantId, store, rejected)
     return rejected
   })

@@ -30,6 +30,7 @@ const CampaignsPage = lazy(() => import('./features/campaigns/CampaignsPage').th
 const HoursPage = lazy(() => import('./features/business-hours/HoursPage').then((module) => ({ default: module.HoursPage })))
 const CategoriesPage = lazy(() => import('./features/catalog/CategoriesPage').then((module) => ({ default: module.CategoriesPage })))
 const ProductsPage = lazy(() => import('./features/catalog/ProductsPage').then((module) => ({ default: module.ProductsPage })))
+const BulkPricesPage = lazy(() => import('./features/catalog/BulkPricesPage').then((module) => ({ default: module.BulkPricesPage })))
 const ProductEditorPage = lazy(() => import('./features/catalog/ProductEditorPage').then((module) => ({ default: module.ProductEditorPage })))
 const ImportProductsPage = lazy(() => import('./features/catalog/ImportProductsPage').then((module) => ({ default: module.ImportProductsPage })))
 const DeliveryZonesPage = lazy(() => import('./features/delivery/DeliveryZonesPage').then((module) => ({ default: module.DeliveryZonesPage })))
@@ -127,6 +128,7 @@ const router = createBrowserRouter([
                       { path: 'zonas-de-envio', element: route(<DeliveryZonesPage />) },
                       { path: 'catalogo/categorias', element: route(<CategoriesPage />) },
                       { path: 'catalogo/productos', element: route(<ProductsPage />) },
+                      { path: 'catalogo/productos/actualizar-precios', element: route(<BulkPricesPage />) },
                       { path: 'catalogo/productos/nuevo', element: route(<ProductEditorPage />) },
                       { path: 'catalogo/productos/:productId', element: route(<ProductEditorPage />) },
                       { path: 'catalogo/importar', element: route(<ImportProductsPage />) },

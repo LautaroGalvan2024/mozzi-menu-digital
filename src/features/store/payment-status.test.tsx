@@ -19,6 +19,13 @@ const whatsappMessage = 'En breve, el comercio se comunicará por WhatsApp al n�
 describe('payment confirmation trust boundary', () => {
   beforeEach(() => { vi.clearAllMocks(); localStorage.clear() })
   afterEach(() => { cleanup(); vi.useRealTimers() })
+  it('displays a changed estimate before continuing to the provider, including after reload', async () => {
+    savePaymentRecovery('fundas', session, 1700)
+    mocks.invoke.mockResolvedValue({ data: session, error: null })
+    page()
+    expect(await screen.findByText(/El total cambió/)).toHaveTextContent(/17.*20/)
+    expect(screen.getByRole('link', { name: 'Continuar en Mercado Pago' })).toBeVisible()
+  })
   it('recovers the requested purchase after another tab saves a newer purchase', async () => {
     savePaymentRecovery('fundas', session)
     const second = { ...session, order: { ...session.order, actionId: '10000000-0000-4000-8000-000000000002', displayNumber: 'PED-2' }, recoveryToken: 'b'.repeat(43) }

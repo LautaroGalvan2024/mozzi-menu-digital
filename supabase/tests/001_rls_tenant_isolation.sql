@@ -68,9 +68,9 @@ select set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000002
 select set_config('request.jwt.claims', '{"sub":"10000000-0000-4000-8000-000000000002","role":"authenticated","aal":"aal1"}', true);
 set local role authenticated;
 select is((select count(*)::integer from public.products), 1, 'order manager can read own catalogue');
-select lives_ok(
+select throws_ok(
   $$update public.products set base_price_cents = 1 where id = '40000000-0000-4000-8000-000000000001'$$,
-  'order manager price update matches no rows'
+  '42501',null,'order managers cannot update prices directly'
 );
 reset role;
 select is((select base_price_cents from public.products where id = '40000000-0000-4000-8000-000000000001'), 1000::bigint, 'order manager cannot change a price');

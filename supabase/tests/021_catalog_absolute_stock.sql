@@ -36,10 +36,15 @@ begin
   insert into pg_temp.stock_orders select p_label,id,action_id from public.orders where idempotency_key=k returning id into v_id;
   return v_id;
 end $$;
+create temporary table stock_form_revisions(operation_id uuid primary key,revision bigint);
+grant select,insert on stock_form_revisions to authenticated;
 create function pg_temp.save_stock(p_id uuid,p_on text,p_version text,p_op uuid default extensions.gen_random_uuid(),p_name text default 'Saved product')
 returns jsonb language sql security invoker set search_path='' as $$
+ insert into pg_temp.stock_form_revisions values(p_op,(select edit_revision from public.products where id=p_id))
+ on conflict(operation_id) do nothing;
  select public.save_product_catalog_with_stock('2a210000-0000-4000-8000-000000000001',
-   jsonb_build_object('id',p_id,'categoryId','3a210000-0000-4000-8000-000000000001','name',p_name,'basePriceCents',1000),
+   jsonb_build_object('id',p_id,'categoryId','3a210000-0000-4000-8000-000000000001','name',p_name,'basePriceCents',1000,
+     'expectedRevision',(select revision from pg_temp.stock_form_revisions where operation_id=p_op)),
    '[]','{}','{}',p_op,case when p_on is null then null else jsonb_build_object('onHand',p_on,'expectedVersion',p_version) end)
 $$;
 grant execute on function pg_temp.save_stock(uuid,text,text,uuid,text) to authenticated;
@@ -153,7 +158,8 @@ select throws_ok($$select pg_temp.save_stock('4a210000-0000-4000-8000-0000000000
 select throws_ok($$select public.get_catalog_stock('2a210000-0000-4000-8000-000000000001','{}')$$,'42501','INVENTORY_FORBIDDEN','getter does not reveal foreign policy');
 select public.confirm_inventory_business_policy('2a210000-0000-4000-8000-000000000002','{"unitModel":"whole_product","sourceOfTruth":"app","otherChannels":"none","returns":"full_only","partialDeliveries":"none","physicalScope":"until_handoff_including_transit","acceptance":"reserve","delivery":"physical_handoff","acceptedReservationsExpire":false}');
 select public.save_product_catalog_with_stock('2a210000-0000-4000-8000-000000000002',
- '{"id":"4a210000-0000-4000-8000-000000000099","categoryId":"3a210000-0000-4000-8000-000000000002","name":"Other owned product","basePriceCents":1000}',
+ '{"id":"4a210000-0000-4000-8000-000000000099","categoryId":"3a210000-0000-4000-8000-000000000002","name":"Other owned product","basePriceCents":1000}'::jsonb ||
+    jsonb_build_object('expectedRevision',(select edit_revision from public.products where id='4a210000-0000-4000-8000-000000000099')),
  '[]','{}','{}',extensions.gen_random_uuid(),'{"onHand":"0","expectedVersion":null}');
 select is(public.activate_inventory_from_product_stock('2a210000-0000-4000-8000-000000000002',extensions.gen_random_uuid(),0)->>'mode','enforced','owner can activate explicit zero stock without pending orders');
 select is((select inventory_business_policy->>'otherChannels' from restaurants where id='2a210000-0000-4000-8000-000000000002'),'none','activation preserves a business policy previously confirmed by merchant');

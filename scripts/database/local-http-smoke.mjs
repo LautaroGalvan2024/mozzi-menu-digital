@@ -235,7 +235,7 @@ async function main() {
   const save = { p_restaurant_id: a, p_product: { id: product, categoryId: category, name: 'Synthetic product', basePriceCents: 1000 }, p_groups: [] }
   const saved = accepted(await rpc('save_product_catalog', save, admin.token), 'save catalogue')
   check(saved.productId === product && /^P-[0-9]{6,}$/.test(saved.code), 'Generated SKU response mismatch')
-  const repeated = accepted(await rpc('save_product_catalog', save, admin.token), 'save same draft UUID')
+  const repeated = accepted(await rpc('save_product_catalog', { ...save, p_product: { ...save.p_product, expectedRevision: saved.editRevision } }, admin.token), 'save the reviewed SKU')
   check(repeated.productId === product && repeated.code === saved.code, 'Draft retry changed product/SKU')
   denied(await rpc('save_product_catalog', save, manager.token), 'manager catalogue write')
   denied(await rpc('save_product_catalog', save, other.token), 'foreign catalogue write')

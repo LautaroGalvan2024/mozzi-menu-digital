@@ -57,6 +57,9 @@ export async function invalidateCatalogQueriesLocally(client: QueryClient, resta
     client.invalidateQueries({ queryKey: queryKeys.inventory(restaurantId) }),
     client.invalidateQueries({ queryKey: queryKeys.inventoryOverview(restaurantId) }),
     client.invalidateQueries({ queryKey: queryKeys.inventoryItems(restaurantId) }),
+    client.invalidateQueries({ queryKey: ['campaign-picker', restaurantId] }),
+    client.invalidateQueries({ queryKey: ['campaign-selected-products', restaurantId] }),
+    client.invalidateQueries({ queryKey: ['public-campaign'] }),
     client.invalidateQueries({ queryKey: queryKeys.publicCatalog.menuRoot }),
     client.invalidateQueries({ queryKey: queryKeys.publicCatalog.all }),
   ])

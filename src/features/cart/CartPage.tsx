@@ -37,7 +37,7 @@ export function CartPage() {
   useEffect(() => {
     if (!menu.data || cart.restaurantSlug !== menu.data.restaurant.slug || (cart.channel ?? 'menu') !== channel) return
     reconcileProducts(menu.data.categories.flatMap(category => category.products))
-  }, [cart.restaurantSlug, cart.channel, channel, menu.data, menu.dataUpdatedAt, reconcileProducts])
+  }, [cart.restaurantSlug, cart.channel, channel, menu.data, menu.dataUpdatedAt, menu.pricingTick, reconcileProducts])
 
   if (menu.isLoading) return <LoadingScreen />
   if (!menu.data) return <main className={`page-shell py-16 ${channel === 'menu' ? 'menu-experience menu-state' : ''}`}><ErrorPanel>No pudimos cargar el catálogo para actualizar tu carrito.</ErrorPanel></main>
@@ -59,6 +59,7 @@ export function CartPage() {
     {channel === 'store' ? <StorePurchaseSteps slug={restaurant.slug} current={1} /> : null}
     <div className={`mt-5 ${channel === 'store' ? 'store-purchase-heading' : ''}`}><h1 className="font-display text-3xl font-bold tracking-tight sm:text-4xl">{channel === 'store' ? 'Tu carrito' : 'Tu pedido'}</h1>
     <p className="mt-2 text-sm leading-6 text-stone-600">{channel === 'store' ? 'Revisá los productos y cantidades. Antes de confirmar vas a ver la entrega, el pago y el total final.' : 'Revisá cantidades y observaciones. Los precios se actualizan con el menú y se validan nuevamente al confirmar.'}</p></div>
+    {cart.priceChanges?.length ? <p className="mt-3 rounded-xl bg-amber-50 p-3 text-sm text-amber-950" role="status">Cambió el precio de {cart.priceChanges.join(', ')}. Revisá los importes actualizados antes de confirmar.</p> : null}
     {menu.isFetching ? <p className="mt-3 text-sm" role="status">Actualizando precios y disponibilidad…</p> : null}
     {menu.refreshError ? <p className="form-error mt-3" role="alert">No pudimos actualizar el catálogo. <button type="button" className="underline" onClick={() => void menu.refresh()}>Volver a intentar</button></p> : null}
     {editingKey && editingGroup.isLoading ? <p className="mt-3 text-sm" role="status">Cargando variantes disponibles…</p> : null}

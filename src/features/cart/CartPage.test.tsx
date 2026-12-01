@@ -133,6 +133,7 @@ describe('cart validation and deliberate reconfiguration', () => {
     mocks.updatedAt = 2
     view.rerender(app())
     await waitFor(() => expect(stored()[0]?.unitPriceCents).toBe(1000))
+    expect(screen.getByText(/Cambió el precio de Arroz/)).toBeVisible()
     expect(stored()[0]?.notes).toBe(line.notes)
     expect(stored()[0]?.selectedOptions).toEqual(line.selectedOptions)
   })

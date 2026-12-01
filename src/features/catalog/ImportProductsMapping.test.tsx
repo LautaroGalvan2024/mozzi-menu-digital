@@ -50,7 +50,26 @@ beforeEach(() => {
 afterEach(cleanup)
 
 describe('flexible import review', () => {
-  it('keeps manual mapping and confirmation usable without catalog preflight for a commerce outside the pilot', async () => {
+  it.each([false, true])('sends the reviewed revision and only replaces the existing price on opt-in (%s)', async usePrices => {
+    const user = userEvent.setup()
+    const id = '20000000-0000-4000-8000-000000000001'
+    mocks.read.mockResolvedValue(canonical())
+    mocks.loadCatalog.mockResolvedValue([{ id, restaurant_id: commerceA, code: '000123', deleted_at: null,
+      edit_revision: 8, base_price_cents: 9900, promotional_price_cents: 8500 }])
+    const { container } = setup()
+    upload(container)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Revisar importación' })).toBeEnabled())
+    await user.click(screen.getByRole('button', { name: 'Revisar importación' }))
+    const toggle = await screen.findByLabelText(/Usar los precios y las promociones/)
+    expect(toggle).not.toBeChecked()
+    if (usePrices) await user.click(toggle)
+    await user.click(screen.getByRole('button', { name: 'Importar catálogo' }))
+    await waitFor(() => expect(mocks.invoke).toHaveBeenCalledTimes(1))
+    expect(mocks.invoke.mock.calls[0]![1].body.products[0]).toMatchObject({
+      basePriceCents: usePrices ? 125050 : 9900, expectedProduct: { id, revision: 8 },
+    })
+  })
+  it('keeps manual mapping and confirmation usable with a final price check for a commerce outside the pilot', async () => {
     mocks.assistedImport = false
     mocks.read.mockResolvedValue(canonical())
     const { container } = setup()
@@ -61,13 +80,13 @@ describe('flexible import review', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Revisar importación' }))
     expect(await screen.findByRole('heading', { name: 'Vista previa' })).toBeVisible()
     expect(screen.getByRole('button', { name: 'Importar catálogo' })).toBeEnabled()
-    expect(mocks.loadCatalog).not.toHaveBeenCalled()
+    expect(mocks.loadCatalog).toHaveBeenCalledWith(commerceA, expect.any(AbortSignal))
   })
 
   it('starts with a concise summary and verified create/update counts for a recognized file', async () => {
     const user = userEvent.setup()
     mocks.read.mockResolvedValue({ Productos: [...canonical().Productos!, ['B', 'Yerba', 'Almacén', '900']] })
-    mocks.loadCatalog.mockResolvedValue([{ id: '20000000-0000-4000-8000-000000000001', restaurant_id: commerceA, code: '000123', deleted_at: null }])
+    mocks.loadCatalog.mockResolvedValue([{ id: '20000000-0000-4000-8000-000000000001', restaurant_id: commerceA, code: '000123', deleted_at: null, edit_revision: 7, base_price_cents: 9900, promotional_price_cents: null }])
     const { container } = setup()
     upload(container)
     await screen.findByRole('heading', { name: 'Resumen del archivo' })
@@ -118,7 +137,7 @@ describe('flexible import review', () => {
   it('updates counts and shows only conflicting rows when the import mode changes', async () => {
     const user = userEvent.setup()
     mocks.read.mockResolvedValue({ Productos: [...canonical().Productos!, ['B', 'Yerba', 'Almacén', '900']] })
-    mocks.loadCatalog.mockResolvedValue([{ id: '20000000-0000-4000-8000-000000000001', restaurant_id: commerceA, code: '000123', deleted_at: null }])
+    mocks.loadCatalog.mockResolvedValue([{ id: '20000000-0000-4000-8000-000000000001', restaurant_id: commerceA, code: '000123', deleted_at: null, edit_revision: 7, base_price_cents: 9900, promotional_price_cents: null }])
     const { container } = setup()
     upload(container)
     await waitFor(() => expect(screen.getByRole('button', { name: 'Revisar importación' })).toBeEnabled())
@@ -141,7 +160,7 @@ describe('flexible import review', () => {
     upload(view.container)
     await screen.findByText('Comprobando códigos con el catálogo del comercio…')
     view.switchCommerce(commerceB)
-    await act(async () => resolveCatalog([{ id: '20000000-0000-4000-8000-000000000001', restaurant_id: commerceA, code: '000123', deleted_at: null }]))
+    await act(async () => resolveCatalog([{ id: '20000000-0000-4000-8000-000000000001', restaurant_id: commerceA, code: '000123', deleted_at: null, edit_revision: 7, base_price_cents: 9900, promotional_price_cents: null }]))
     expect(screen.queryByLabelText('Resultado previsto de la importación')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Importar catálogo' })).not.toBeInTheDocument()
     expect(mocks.invoke).not.toHaveBeenCalled()
@@ -163,7 +182,7 @@ describe('flexible import review', () => {
     await user.click(screen.getByRole('button', { name: 'Importar catálogo' }))
     await screen.findByText(/Importación terminada: 0 creados, 1 actualizados/)
     const first = mocks.invoke.mock.calls[0]![1].body
-    expect(first.products).toEqual([{ rowRef: '2', code: '000123', name: 'Arroz', category: 'Almacén', basePriceCents: 125050 }])
+    expect(first.products).toEqual([{ rowRef: '2', code: '000123', name: 'Arroz', category: 'Almacén', basePriceCents: 125050, expectedProduct: null }])
     expect(first.restaurantId).toBe(commerceA)
     upload(container, 'exportacion (2).xls')
     await screen.findByText(/Reconocimos el formato guardado/)

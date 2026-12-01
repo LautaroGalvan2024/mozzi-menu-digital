@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(59);
+select plan(60);
 
 select has_table('public', 'product_quantity_prices', 'quantity price table exists');
 select has_column('public', 'order_items', 'base_subtotal_cents', 'order items preserve the discounted base subtotal');
@@ -164,9 +164,9 @@ reset role;
 select set_config('request.jwt.claim.sub', '1a000000-0000-4000-8000-000000000003', true);
 select set_config('request.jwt.claims', '{"sub":"1a000000-0000-4000-8000-000000000003","role":"authenticated","aal":"aal1"}', true);
 set local role authenticated;
-update public.product_quantity_prices
+select throws_ok($$update public.product_quantity_prices
 set total_price_cents = 1
-where id = '7a000000-0000-4000-8000-000000000001';
+where id = '7a000000-0000-4000-8000-000000000001'$$,'42501',null,'quantity-price updates require a reviewed catalog save');
 reset role;
 select is(
   (select total_price_cents from public.product_quantity_prices where id = '7a000000-0000-4000-8000-000000000001'),
@@ -213,7 +213,8 @@ set local role authenticated;
 create temporary table save_without_rules as
 select public.save_product_catalog(
   '2a000000-0000-4000-8000-000000000001',
-  '{"id":"4a000000-0000-4000-8000-000000000001","categoryId":"3a000000-0000-4000-8000-000000000001","code":"SAVE","name":"Preserved rules","description":"","basePriceCents":1000,"promotionalPriceCents":null,"promotionStartsAt":null,"promotionEndsAt":null,"imagePath":null,"active":true,"available":true,"featured":false,"sortOrder":0}'::jsonb,
+  '{"id":"4a000000-0000-4000-8000-000000000001","categoryId":"3a000000-0000-4000-8000-000000000001","code":"SAVE","name":"Preserved rules","description":"","basePriceCents":1000,"promotionalPriceCents":null,"promotionStartsAt":null,"promotionEndsAt":null,"imagePath":null,"active":true,"available":true,"featured":false,"sortOrder":0}'::jsonb ||
+    jsonb_build_object('expectedRevision',(select edit_revision from public.products where id='4a000000-0000-4000-8000-000000000001')),
   '[]'::jsonb
 ) as response;
 reset role;
@@ -232,7 +233,8 @@ set local role authenticated;
 select throws_ok(
   $$select public.save_product_catalog(
     '2a000000-0000-4000-8000-000000000001',
-    '{"id":"4a000000-0000-4000-8000-000000000001","categoryId":"3a000000-0000-4000-8000-000000000001","code":"SAVE","name":"Must roll back","description":"","basePriceCents":1000,"promotionalPriceCents":null,"promotionStartsAt":null,"promotionEndsAt":null,"imagePath":null,"active":true,"available":true,"featured":false,"sortOrder":0,"quantityPrices":[{"quantity":2,"totalPriceCents":"1700"},{"quantity":2,"totalPriceCents":"1600"}]}'::jsonb,
+    '{"id":"4a000000-0000-4000-8000-000000000001","categoryId":"3a000000-0000-4000-8000-000000000001","code":"SAVE","name":"Must roll back","description":"","basePriceCents":1000,"promotionalPriceCents":null,"promotionStartsAt":null,"promotionEndsAt":null,"imagePath":null,"active":true,"available":true,"featured":false,"sortOrder":0,"quantityPrices":[{"quantity":2,"totalPriceCents":"1700"},{"quantity":2,"totalPriceCents":"1600"}]}'::jsonb ||
+    jsonb_build_object('expectedRevision',(select edit_revision from public.products where id='4a000000-0000-4000-8000-000000000001')),
     '[]'::jsonb, '{}'::uuid[], '{}'::uuid[]
   )$$,
   '22023', 'PRODUCT_QUANTITY_PRICES_INVALID',
@@ -249,7 +251,8 @@ set local role authenticated;
 create temporary table synchronized_rules as
 select public.save_product_catalog(
   '2a000000-0000-4000-8000-000000000001',
-  '{"id":"4a000000-0000-4000-8000-000000000001","categoryId":"3a000000-0000-4000-8000-000000000001","code":"SAVE","name":"Synchronized rules","description":"","basePriceCents":1000,"promotionalPriceCents":null,"promotionStartsAt":null,"promotionEndsAt":null,"imagePath":null,"active":true,"available":true,"featured":false,"sortOrder":0,"quantityPrices":[{"quantity":2,"totalPriceCents":"1750"},{"quantity":4,"totalPriceCents":"3200"}]}'::jsonb,
+  '{"id":"4a000000-0000-4000-8000-000000000001","categoryId":"3a000000-0000-4000-8000-000000000001","code":"SAVE","name":"Synchronized rules","description":"","basePriceCents":1000,"promotionalPriceCents":null,"promotionStartsAt":null,"promotionEndsAt":null,"imagePath":null,"active":true,"available":true,"featured":false,"sortOrder":0,"quantityPrices":[{"quantity":2,"totalPriceCents":"1750"},{"quantity":4,"totalPriceCents":"3200"}]}'::jsonb ||
+    jsonb_build_object('expectedRevision',(select edit_revision from public.products where id='4a000000-0000-4000-8000-000000000001')),
   '[]'::jsonb, '{}'::uuid[], '{}'::uuid[]
 ) as response;
 reset role;
@@ -271,7 +274,7 @@ set local role authenticated;
 create temporary table imported_product as
 select public.import_products_batch(
   '2a000000-0000-4000-8000-000000000001',
-  '{"products":[{"category":"Main A","categorySlug":"main-a","code":"SAVE","name":"Imported without combos","description":"","basePriceCents":1100,"promotionalPriceCents":null,"promotionStartsAt":null,"promotionEndsAt":null,"active":true,"available":true,"featured":false,"sortOrder":0}],"optionGroups":[],"options":[]}'::jsonb,
+  jsonb_set('{"products":[{"category":"Main A","categorySlug":"main-a","code":"SAVE","name":"Imported without combos","description":"","basePriceCents":1100,"promotionalPriceCents":null,"promotionStartsAt":null,"promotionEndsAt":null,"active":true,"available":true,"featured":false,"sortOrder":0}],"optionGroups":[],"options":[]}','{products,0,expectedProduct}',(select jsonb_build_object('id',id,'revision',edit_revision) from public.products where restaurant_id='2a000000-0000-4000-8000-000000000001' and code='SAVE')),
   'update'
 ) as response;
 reset role;
@@ -460,7 +463,8 @@ set local role authenticated;
 create temporary table cleared_rules as
 select public.save_product_catalog(
   '2a000000-0000-4000-8000-000000000001',
-  '{"id":"4a000000-0000-4000-8000-000000000001","categoryId":"3a000000-0000-4000-8000-000000000001","code":"SAVE","name":"Imported without combos","description":"","basePriceCents":1100,"promotionalPriceCents":null,"promotionStartsAt":null,"promotionEndsAt":null,"imagePath":null,"active":true,"available":true,"featured":false,"sortOrder":0,"quantityPrices":[]}'::jsonb,
+  '{"id":"4a000000-0000-4000-8000-000000000001","categoryId":"3a000000-0000-4000-8000-000000000001","code":"SAVE","name":"Imported without combos","description":"","basePriceCents":1100,"promotionalPriceCents":null,"promotionStartsAt":null,"promotionEndsAt":null,"imagePath":null,"active":true,"available":true,"featured":false,"sortOrder":0,"quantityPrices":[]}'::jsonb ||
+    jsonb_build_object('expectedRevision',(select edit_revision from public.products where id='4a000000-0000-4000-8000-000000000001')),
   '[]'::jsonb, '{}'::uuid[], '{}'::uuid[]
 ) as response;
 reset role;

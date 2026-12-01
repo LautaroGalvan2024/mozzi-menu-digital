@@ -17,7 +17,7 @@ async function fixture(page: Page) {
   }
   const rows = Array.from({ length: 61 }, (_, index) => {
     const id = `83000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`
-    return { id, code: `SKU-${index}`, name: `Producto ${index}`, description: '', base_price_cents: 1000, promotional_price_cents: null, image_path: `restaurants/${restaurantId}/products/${id}/image.png`, active: index % 2 === 0, available: index % 3 === 0, featured: false, sort_order: index, category_id: '84000000-0000-4000-8000-000000000001', categories: { name: 'General' } }
+    return { id, code: `SKU-${index}`, name: `Producto ${index}`, description: '', base_price_cents: 1000, promotional_price_cents: null, promotion_starts_at: null, promotion_ends_at: null, image_path: `restaurants/${restaurantId}/products/${id}/image.png`, active: index % 2 === 0, available: index % 3 === 0, featured: false, sort_order: index, category_id: '84000000-0000-4000-8000-000000000001', categories: { name: 'General' } }
   })
   const user = { id: userId, aud: 'authenticated', role: 'authenticated', email: 'export@example.invalid', app_metadata: {}, user_metadata: {}, factors: [], created_at: new Date().toISOString() }
   const expiresAt = Math.floor(Date.now() / 1000) + 3600

@@ -261,8 +261,10 @@ export function ProductFamilies() {
     savingRef.current = true
     setSaving(true)
     try {
-      const { error: saveError } = await supabase.rpc('save_product_family_with_stock', submission.request)
+      const { data: saved, error: saveError } = await supabase.rpc('save_product_family_with_stock', submission.request)
       if (saveError) throw saveError
+      const receipt = z.object({ id: z.string().uuid(), variants: z.number().int().nonnegative() }).safeParse(saved)
+      if (!receipt.success || receipt.data.id !== draft.id || receipt.data.variants !== submission.request.p_variants.length) throw new Error('CONFIRMATION_MISSING')
       localStorage.removeItem(attemptKey(restaurantId)); setAttempt(null)
       setDraft(null); setMessage(submission.request.p_stock_rows.length ? 'Ficha y cantidades de stock guardadas.' : 'Ficha guardada. Se conservaron las cantidades de stock.')
       await Promise.all([
@@ -325,7 +327,7 @@ export function ProductFamilies() {
             {stockLocked && !stockNeedsReview ? <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">El stock está pausado o tiene una actualización en curso. Podés editar los otros datos de la ficha.</p> : null}
             {draft.variants.map((row, index) => <div key={`${row.isNew ? row.productId : index}`} className="catalog-variant-row">
               <div className="flex items-end gap-2">
-                {row.isNew ? <div className="grid min-w-0 flex-1 gap-3 sm:grid-cols-2"><label className="field"><span>Nuevo código / SKU (opcional)</span><input value={row.code} maxLength={80} onChange={(e) => changeVariant(index, { code: e.target.value })} /></label><label className="field"><span>Precio de la variante</span><input value={row.price} type="number" min="0" step="0.01" onChange={(e) => changeVariant(index, { price: e.target.value })} /></label></div> : <label className="field min-w-0 flex-1"><span>Producto existente</span><select value={row.productId} onChange={(e) => changeVariant(index, { productId: e.target.value, ...stockDraft(balanceFor(e.target.value)) })}><option value="">Elegí un producto</option>{productsForVariant(row, index).map((p) => <option key={p.id} value={p.id}>{p.name} · {p.code}</option>)}</select></label>}
+                {row.isNew ? <div className="grid min-w-0 flex-1 gap-3 sm:grid-cols-2"><label className="field"><span>Nuevo código / SKU (opcional)</span><input value={row.code} maxLength={80} onChange={(e) => changeVariant(index, { code: e.target.value })} /></label><label className="field"><span>Precio de la variante</span><input value={row.price} type="text" inputMode="decimal" onChange={(e) => changeVariant(index, { price: e.target.value })} /></label></div> : <label className="field min-w-0 flex-1"><span>Producto existente</span><select value={row.productId} onChange={(e) => changeVariant(index, { productId: e.target.value, ...stockDraft(balanceFor(e.target.value)) })}><option value="">Elegí un producto</option>{productsForVariant(row, index).map((p) => <option key={p.id} value={p.id}>{p.name} · {p.code}</option>)}</select></label>}
                 <button type="button" className="icon-button shrink-0" aria-label={`Quitar variante ${index + 1}`} onClick={() => change('variants', draft.variants.filter((_, i) => i !== index))}><X className="h-4 w-4" /></button>
               </div>
               <div className="mt-3 grid gap-3 sm:grid-cols-3">{axes.map((axis) => <label key={axis} className="field"><span>{axis}</span><input maxLength={80} value={row.attributes[axis] ?? ''} onChange={(e) => changeVariant(index, { attributes: { ...row.attributes, [axis]: e.target.value } })} /></label>)}</div>

@@ -147,8 +147,8 @@ select throws_ok(
 select throws_ok(
   $$select public.import_products_batch(
     '24000000-0000-4000-8000-000000000001',
-    '{
-      "products":[],
+    jsonb_set('{
+      "products":[{"code":"PIZZA"}],
       "optionGroups":[{
         "productCode":"PIZZA",
         "groupCode":"TOPPINGS",
@@ -157,7 +157,7 @@ select throws_ok(
         "maxSelect":21
       }],
       "options":[]
-    }'::jsonb,
+    }'::jsonb, '{products,0,expectedProduct}', (select jsonb_build_object('id',id,'revision',edit_revision) from public.products where restaurant_id='24000000-0000-4000-8000-000000000001' and code='PIZZA')),
     'upsert'
   )$$,
   '22023', 'OPTION_GROUP_MAX_SELECT_EXCEEDED',

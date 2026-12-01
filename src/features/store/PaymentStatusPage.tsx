@@ -96,8 +96,9 @@ function PaymentConfirmation({ slug, requestedOrder }: { slug: string; requested
   const [result, setResult] = useState<PaymentStatus | null>(initial.success ? initial.data : null)
   const [reference] = useState(() => {
     if (initial.success) {
-      savePaymentRecovery(slug, initial.data)
-      return { actionId: initial.data.order.actionId, token: initial.data.recoveryToken, expiresAt: initial.data.recoveryExpiresAt }
+      const estimate = readPaymentRecovery(slug, initial.data.order.actionId)?.estimatedTotalCents
+      savePaymentRecovery(slug, initial.data, estimate)
+      return { actionId: initial.data.order.actionId, token: initial.data.recoveryToken, expiresAt: initial.data.recoveryExpiresAt, estimatedTotalCents: estimate }
     }
     return readPaymentRecovery(slug, requestedOrder)
   })
@@ -154,6 +155,7 @@ function PaymentConfirmation({ slug, requestedOrder }: { slug: string; requested
           {presentation ? <p className="mt-3 text-sm leading-6 text-stone-600">{presentation.description}</p> : null}
         </header>
         {result && presentation ? <>
+          {reference?.estimatedTotalCents !== undefined && reference.estimatedTotalCents !== result.order.totalCents ? <p className="mt-4 rounded-xl bg-amber-50 p-3 text-sm" role="status">El total cambió. Al confirmar el carrito era {formatMoney(reference.estimatedTotalCents, result.order.currencyCode)}. El total registrado es {formatMoney(result.order.totalCents, result.order.currencyCode)}.</p> : null}
           <dl className="store-payment-order mt-7 rounded-2xl border border-stone-200 bg-stone-50 p-4 sm:p-5">
             <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1"><dt className="text-sm text-stone-600">Pedido</dt><dd className="break-all text-sm font-semibold text-stone-950">{result.order.displayNumber}</dd></div>
             {result.order.sellerName ? <div className="flex flex-wrap justify-between gap-2"><dt className="text-sm text-stone-600">Vendedor</dt><dd className="text-sm font-semibold">{result.order.sellerName}</dd></div> : null}

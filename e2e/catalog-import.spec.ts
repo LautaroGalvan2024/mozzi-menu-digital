@@ -72,7 +72,7 @@ async function importFixture(page: Page, imageProducts: ImageProduct[] = [], cat
         await route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ message: 'Catalog lookup failed' }) })
         return
       }
-      const products = catalogReview ? [...knownCodes].map(([code, id]) => ({ id, code, restaurant_id: restaurantId, deleted_at: null })).sort((a, b) => a.id.localeCompare(b.id)) : imageProducts
+      const products = catalogReview ? [...knownCodes].map(([code, id]) => ({ id, code, restaurant_id: restaurantId, deleted_at: null, edit_revision: 7, base_price_cents: 9900, promotional_price_cents: null })).sort((a, b) => a.id.localeCompare(b.id)) : imageProducts
       body = after?.startsWith('gt.') ? products.filter(product => product.id > after.slice(3)) : products
     }
     else if (request.method() === 'GET' && ['/rest/v1/orders', '/rest/v1/categories'].includes(path)) body = []
@@ -214,9 +214,9 @@ test.describe('flexible catalog import', () => {
       expect(requests.submissions).toHaveLength(1)
       expect(requests.submissions[0]).toMatchObject({ restaurantId, mode: 'create_or_update', groups: [], options: [] })
       expect(requests.submissions[0]?.products).toEqual([
-        { rowRef: '6', code: '000123', name: 'Arroz 1kg', category: 'Almacén', basePriceCents: 150050 },
-        { rowRef: '7', code: '7790000000002', name: 'Harina 1kg', category: 'Almacén', basePriceCents: 95000 },
-        { rowRef: '11', code: '000987', name: 'Agua 1,5L', category: 'Bebidas', basePriceCents: 80000 },
+        { rowRef: '6', code: '000123', name: 'Arroz 1kg', category: 'Almacén', basePriceCents: 150050, expectedProduct: null },
+        { rowRef: '7', code: '7790000000002', name: 'Harina 1kg', category: 'Almacén', basePriceCents: 95000, expectedProduct: null },
+        { rowRef: '11', code: '000987', name: 'Agua 1,5L', category: 'Bebidas', basePriceCents: 80000, expectedProduct: null },
       ])
 
       // A new daily file reuses mapping, not the prior price values or batch.
@@ -229,6 +229,7 @@ test.describe('flexible catalog import', () => {
       await expect(page.getByLabel('Dónde están las categorías')).toHaveValue('section')
       await page.getByRole('button', { name: 'Revisar importación', exact: true }).click()
       await expect(page.getByRole('row').filter({ hasText: 'Arroz 1kg' })).toContainText('1600.50')
+      await page.getByLabel('Usar los precios y las promociones de la planilla en los productos existentes').check()
       await page.getByRole('button', { name: 'Importar catálogo', exact: true }).click()
       await expect(page.getByRole('status').filter({ hasText: 'Importación terminada' })).toContainText('0 creados, 3 actualizados')
       expect(requests.submissions).toHaveLength(2)
@@ -264,7 +265,7 @@ test.describe('flexible catalog import', () => {
     await expect(page.getByRole('heading', { name: 'Vista previa' })).toBeVisible()
     await page.getByRole('button', { name: 'Importar catálogo', exact: true }).click()
     await expect(page.getByRole('status').filter({ hasText: 'Importación terminada' })).toContainText('1 creados')
-    expect(requests.submissions[0]?.products).toEqual([{ rowRef: '2', code: 'A-1', name: 'Yerba 1kg', category: 'Almacén', basePriceCents: 250000 }])
+    expect(requests.submissions[0]?.products).toEqual([{ rowRef: '2', code: 'A-1', name: 'Yerba 1kg', category: 'Almacén', basePriceCents: 250000, expectedProduct: null }])
     expect(requests.unexpected).toEqual([])
   })
 

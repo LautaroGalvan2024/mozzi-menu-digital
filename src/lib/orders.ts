@@ -1,5 +1,5 @@
 import type { OrderStatus, PublicPaymentMethod } from '../types/domain'
-import { roundBasisPoints } from './money'
+import { roundBasisPoints, serializableCents } from './money'
 
 export const orderTransitions: Readonly<Record<OrderStatus, readonly OrderStatus[]>> = {
   generated: ['whatsapp_opened', 'accepted', 'cancelled', 'expired'],
@@ -26,10 +26,9 @@ export function estimateAdjustment(
       : method.adjustmentScope === 'total'
         ? subtotalCents + shippingCents
         : subtotalCents
-  const raw =
-    roundBasisPoints(base, method.adjustmentBps) +
-    method.adjustmentFixedCents
-  return method.adjustmentType === 'discount' ? -Math.min(raw, base) : raw
+  const raw = BigInt(roundBasisPoints(base, method.adjustmentBps)) + BigInt(method.adjustmentFixedCents)
+  const boundedDiscount = raw < BigInt(base) ? raw : BigInt(base)
+  return serializableCents(method.adjustmentType === 'discount' ? -boundedDiscount : raw)
 }
 
 export type OrderSearchFilter = {

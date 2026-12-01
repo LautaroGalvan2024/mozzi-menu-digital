@@ -1,3 +1,4 @@
+import { confirmedOrderTotal } from './validation/schemas'
 import { z } from 'zod'
 import type { GeneratedOrder } from '../types/domain'
 import { commerceStorageKey, type CommerceChannel } from './commerce-channel'
@@ -6,7 +7,7 @@ const referenceSchema = z.object({
   actionId: z.string().uuid(),
   token: z.string().min(22).max(256).regex(/^[A-Za-z0-9_-]+$/),
   expiresAt: z.string().datetime({ offset: true }),
-  estimatedTotalCents: z.number().int().nonnegative().safe().optional(),
+  estimatedTotalCents: confirmedOrderTotal.optional(),
 }).strict()
 export type OrderRecoveryReference = z.infer<typeof referenceSchema>
 const key = (slug: string, channel: CommerceChannel = 'menu') => commerceStorageKey('order-confirmation', slug, channel)

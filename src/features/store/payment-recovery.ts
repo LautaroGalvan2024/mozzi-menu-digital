@@ -1,10 +1,11 @@
 import { z } from 'zod'
+import { confirmedOrderTotal } from '../../lib/validation/schemas'
 import { commerceStorageKey } from '../../lib/commerce-channel'
 
 export const paymentStatusSchema = z.object({
   order: z.object({
     actionId: z.string().uuid(), displayNumber: z.string(), status: z.string(),
-    totalCents: z.coerce.number().int().nonnegative().safe(), currencyCode: z.string().length(3), createdAt: z.string(),
+    totalCents: confirmedOrderTotal, currencyCode: z.string().length(3), createdAt: z.string(),
     sellerName: z.string().optional(), estimatedDeliveryDate: z.iso.date().optional(),
   }),
   payment: z.object({
@@ -23,7 +24,7 @@ export const paymentSessionSchema = paymentStatusSchema.extend({
   recoveryToken: z.string().min(22).max(256).regex(/^[A-Za-z0-9_-]+$/),
   recoveryExpiresAt: z.string().datetime({ offset: true }),
 })
-const referenceSchema = z.object({ actionId: z.string().uuid(), token: z.string().min(22).max(256).regex(/^[A-Za-z0-9_-]+$/), expiresAt: z.string().datetime({ offset: true }) }).strict()
+const referenceSchema = z.object({ estimatedTotalCents: confirmedOrderTotal.optional(), actionId: z.string().uuid(), token: z.string().min(22).max(256).regex(/^[A-Za-z0-9_-]+$/), expiresAt: z.string().datetime({ offset: true }) }).strict()
 export type PaymentStatus = z.infer<typeof paymentStatusSchema>
 const key = (slug: string) => commerceStorageKey('payment-confirmation', slug, 'store')
 const orderKey = (slug: string, actionId: string) => `${key(slug)}:${actionId.toLowerCase()}`
@@ -36,7 +37,7 @@ function readReference(storageKey: string) {
   } catch { return null }
 }
 
-export function savePaymentRecovery(slug: string, payment: z.infer<typeof paymentSessionSchema>) {
+export function savePaymentRecovery(slug: string, payment: z.infer<typeof paymentSessionSchema>, estimatedTotalCents?: number | string) {
   try {
     // Preserve the previous client's single record before replacing its pointer.
     const previous = readReference(key(slug))
@@ -46,7 +47,7 @@ export function savePaymentRecovery(slug: string, payment: z.infer<typeof paymen
       const candidate = localStorage.key(index)
       if (candidate?.startsWith(prefix) && !readReference(candidate)) localStorage.removeItem(candidate)
     }
-    const reference = JSON.stringify({ actionId: payment.order.actionId, token: payment.recoveryToken, expiresAt: payment.recoveryExpiresAt })
+    const reference = JSON.stringify({ estimatedTotalCents, actionId: payment.order.actionId, token: payment.recoveryToken, expiresAt: payment.recoveryExpiresAt })
     localStorage.setItem(orderKey(slug, payment.order.actionId), reference)
     // Older clients and URLs without ?order still recover the last purchase.
     localStorage.setItem(key(slug), reference)

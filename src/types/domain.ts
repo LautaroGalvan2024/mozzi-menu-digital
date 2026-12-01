@@ -232,12 +232,12 @@ export interface CartLine {
 export interface GeneratedOrder {
   recoveryToken?: string | undefined
   recoveryExpiresAt?: string | undefined
-  estimatedTotalCents?: number | undefined
+  estimatedTotalCents?: number | string | undefined
   order: {
     actionId: string
     displayNumber: string
     status: OrderStatus
-    totalCents: number
+    totalCents: number | string
     currencyCode: string
     createdAt: string
     sellerName?: string | undefined

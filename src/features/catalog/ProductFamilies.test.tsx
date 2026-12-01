@@ -28,7 +28,7 @@ describe('variant family editing', () => {
   beforeEach(() => {
     localStorage.clear(); familyRows = []; existingFamily = null
     mocks.rpc.mockReset(); mocks.from.mockReset(); mocks.save.mockReset(); mocks.stock.mockReset(); mocks.query.mockReset()
-    mocks.save.mockResolvedValue({ data: { id: 'family', variants: 2 }, error: null })
+    mocks.save.mockImplementation(async (_name, request) => ({ data: { id: request.p_family.id, variants: request.p_variants.length }, error: null }))
     mocks.stock.mockResolvedValue({ data: stockData(), error: null })
     mocks.rpc.mockImplementation((name: string, payload: unknown) => name === 'get_catalog_stock' ? mocks.stock(payload) : mocks.save(name, payload))
     mocks.from.mockImplementation((table: string) => {
@@ -103,7 +103,7 @@ describe('variant family editing', () => {
     expect(screen.getByRole('dialog')).toBeInTheDocument()
     await user.keyboard('{Escape}')
     expect(screen.getByRole('dialog')).toBeInTheDocument()
-    finishSave({ data: { id: 'family', variants: 1 }, error: null })
+    finishSave({ data: { id: mocks.save.mock.calls[0]![1].p_family.id, variants: 1 }, error: null })
     expect(await screen.findByRole('status')).toHaveTextContent('Ficha guardada')
   })
   it('groups existing physical SKUs without sending replacement prices or stock', async () => {

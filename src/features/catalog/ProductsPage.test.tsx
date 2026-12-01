@@ -1,8 +1,8 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, within } from '@testing-library/react'
+import { act, cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ProductsPage } from './ProductsPage'
 
 const mocks = vi.hoisted(() => ({ from: vi.fn() }))
@@ -23,11 +23,32 @@ function renderPage() {
 }
 
 describe('products command bar', () => {
+  afterEach(() => { cleanup(); vi.useRealTimers() })
   beforeEach(() => {
     const request: Record<string, unknown> = {}
     for (const method of ['select', 'eq', 'is', 'order', 'range', 'abortSignal']) request[method] = () => request
     request.then = (resolve: (value: unknown) => unknown) => Promise.resolve({ data: [], error: null, count: 0 }).then(resolve)
     mocks.from.mockReturnValue(request)
+  })
+
+  it('shows the base price before the offer, the promotional price during it and restores the base at the end', async () => {
+    const start = Date.parse('2026-11-01T10:00:00Z')
+    vi.useFakeTimers()
+    vi.setSystemTime(start - 1000)
+    const row = { id: '30000000-0000-4000-8000-000000000001', category_id: '20000000-0000-4000-8000-000000000001',
+      name: 'Funda', code: 'F-1', description: '', base_price_cents: 12000, promotional_price_cents: 6000,
+      promotion_starts_at: new Date(start).toISOString(), promotion_ends_at: new Date(start + 1000).toISOString(),
+      image_path: null, active: true, available: true, featured: false, sort_order: 1, categories: { name: 'Accesorios' } }
+    const request = mocks.from()
+    request.then = (resolve: (value: unknown) => unknown) => Promise.resolve({ data: [row], error: null, count: 1 }).then(resolve)
+    const view = renderPage()
+    await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+    const price = () => view.container.querySelector('.catalog-product-price p')?.textContent
+    expect(price()).toMatch(/120/)
+    await act(async () => { await vi.advanceTimersByTimeAsync(999) })
+    expect(price()).toMatch(/60/)
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+    expect(price()).toMatch(/120/)
   })
 
   it('groups search, count and catalog actions without the old cards', async () => {
