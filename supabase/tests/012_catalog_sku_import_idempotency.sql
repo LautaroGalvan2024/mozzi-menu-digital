@@ -36,7 +36,8 @@ select matches((select result->>'code' from sku_manual),'^P-[0-9]{6,}$','manual 
 select is((select result->>'productId' from sku_manual),'4c000000-0000-4000-8000-000000000010','manual preserves draft UUID');
 select is((select result->>'quantityPrices' from sku_manual),'1','quantity-pricing wrapper remains active');
 select is(public.save_product_catalog('2c000000-0000-4000-8000-000000000001',
- '{"id":"4c000000-0000-4000-8000-000000000010","categoryId":"3c000000-0000-4000-8000-000000000001","code":"  ","name":"Edited","basePriceCents":1100}', '[]')->>'code',
+ '{"id":"4c000000-0000-4000-8000-000000000010","categoryId":"3c000000-0000-4000-8000-000000000001","code":"  ","name":"Edited","basePriceCents":1100}'::jsonb ||
+    jsonb_build_object('expectedRevision',(select edit_revision from public.products where id='4c000000-0000-4000-8000-000000000010')), '[]')->>'code',
  (select result->>'code' from sku_manual),'same UUID and blank code preserve assignment');
 select is((select count(*)::integer from public.product_quantity_prices where product_id='4c000000-0000-4000-8000-000000000010' and active),1,'manual edit without rules preserves quantity prices');
 select throws_ok($$select public.save_product_catalog('2c000000-0000-4000-8000-000000000001',
@@ -83,19 +84,19 @@ select is(public.import_products_batch('2c000000-0000-4000-8000-000000000001',
  '1','new deliberate batch without code creates a new product despite matching name');
 
 select is(public.import_products_batch('2c000000-0000-4000-8000-000000000001',
- '[{"code":"000123","basePriceCents":1500}]','update')#>>'{summary,updated}','1','price-only legacy import updates existing product');
+ jsonb_set('[{"code":"000123","basePriceCents":1500}]','{0,expectedProduct}',(select jsonb_build_object('id',id,'revision',edit_revision) from public.products where restaurant_id='2c000000-0000-4000-8000-000000000001' and code='000123')),'update')#>>'{summary,updated}','1','price-only legacy import updates existing product');
 select ok((select not (r ? 'batchId') and not ((r->'products'->0) ? 'rowRef')
  from (select public.import_products_batch('2c000000-0000-4000-8000-000000000001',
- '[{"code":"000123","basePriceCents":1500}]','update') r) legacy),
+ jsonb_set('[{"code":"000123","basePriceCents":1500}]','{0,expectedProduct}',(select jsonb_build_object('id',id,'revision',edit_revision) from public.products where restaurant_id='2c000000-0000-4000-8000-000000000001' and code='000123')),'update') r) legacy),
  'legacy request retains the exact strict Edge response shape');
 select ok((select description='Preserve description' and promotional_price_cents=900 and not available and featured and sort_order=7
  from public.products where id='4c000000-0000-4000-8000-000000000001'),'omitted metadata preserves promotions and operational flags');
 select is((select total_price_cents::text from public.product_quantity_prices where product_id='4c000000-0000-4000-8000-000000000001' and quantity=2),'1700','import preserves quantity-pricing rules');
 select is(public.import_products_batch('2c000000-0000-4000-8000-000000000001',
- '[{"id":"4c000000-0000-4000-8000-000000000001","code":"","basePriceCents":1600}]','update')#>>'{products,0,code}',
+ jsonb_set('[{"id":"4c000000-0000-4000-8000-000000000001","code":"","basePriceCents":1600}]','{0,expectedProduct}',(select jsonb_build_object('id',id,'revision',edit_revision) from public.products where restaurant_id='2c000000-0000-4000-8000-000000000001' and code='000123')),'update')#>>'{products,0,code}',
  '000123','UUID-based update with empty code preserves code');
 select throws_ok($$select public.import_products_batch('2c000000-0000-4000-8000-000000000001',
- '[{"id":"4c000000-0000-4000-8000-000000000001","code":"Wrong","basePriceCents":1600}]','update')$$,
+ jsonb_set('[{"id":"4c000000-0000-4000-8000-000000000001","code":"Wrong","basePriceCents":1600}]','{0,expectedProduct}',(select jsonb_build_object('id',id,'revision',edit_revision) from public.products where restaurant_id='2c000000-0000-4000-8000-000000000001' and code='000123')),'update')$$,
  '22023','IMPORT_PRODUCT_IDENTITY_CONFLICT','contradictory UUID and code are rejected');
 select throws_ok($$select public.import_products_batch('2c000000-0000-4000-8000-000000000001',
  '{"batchId":"bc000000-0000-4000-8000-000000000003","products":[{"name":"No identity","category":"Main","basePriceCents":1200}]}','update')$$,
@@ -112,11 +113,11 @@ select lives_ok($$select public.import_products_batch('2c000000-0000-4000-8000-0
  '{"batchId":"bc000000-0000-4000-8000-000000000004","products":[{"code":"ROLLBACK","name":"Retry repaired","category":"Main","basePriceCents":1200}]}','upsert')$$,
  'failed attempt rolled back code claim and allows corrected retry');
 select throws_ok($$select public.import_products_batch('2c000000-0000-4000-8000-000000000001',
- '{"products":[{"code":"000123","basePriceCents":2000}],"optionGroups":[{"productCode":"000123","groupCode":"BAD-ZERO","name":"Zero","maxSelect":0}]}','upsert')$$,
+ jsonb_set('{"products":[{"code":"000123","basePriceCents":2000}],"optionGroups":[{"productCode":"000123","groupCode":"BAD-ZERO","name":"Zero","maxSelect":0}]}','{products,0,expectedProduct}',(select jsonb_build_object('id',id,'revision',edit_revision) from public.products where restaurant_id='2c000000-0000-4000-8000-000000000001' and code='000123')),'upsert')$$,
  '22023','OPTION_GROUP_SELECTION_INVALID','maxSelect zero cannot break public catalog through import');
 select is((select base_price_cents::text from public.products where code='000123' and restaurant_id='2c000000-0000-4000-8000-000000000001'),'1600','invalid group also rolls back parent price');
 select throws_ok($$select public.import_products_batch('2c000000-0000-4000-8000-000000000001',
- '{"products":[{"code":"000123","basePriceCents":2000}],"optionGroups":[{"productRowRef":"99","groupCode":"G","name":"Bad ref"}]}','upsert')$$,
+ jsonb_set('{"products":[{"code":"000123","basePriceCents":2000}],"optionGroups":[{"productRowRef":"99","groupCode":"G","name":"Bad ref"}]}','{products,0,expectedProduct}',(select jsonb_build_object('id',id,'revision',edit_revision) from public.products where restaurant_id='2c000000-0000-4000-8000-000000000001' and code='000123')),'upsert')$$,
  '22023','IMPORT_PRODUCT_REFERENCE_INVALID','unknown row reference is never matched by name');
 select throws_ok($$select public.get_catalog_import_result('2c000000-0000-4000-8000-000000000002','bc000000-0000-4000-8000-000000000001')$$,
  '42501','CATALOG_IMPORT_FORBIDDEN','cross-tenant result lookup is denied before checking existence');
@@ -132,6 +133,24 @@ select lives_ok($$select public.import_products_batch('2c000000-0000-4000-8000-0
 select throws_ok($$select public.import_products_batch('2c000000-0000-4000-8000-000000000001',
  jsonb_build_array(jsonb_build_object('code',repeat('A',81),'name','Too long','category','Main','basePriceCents',100)),'create')$$,
  '22023','PRODUCT_CODE_INVALID','81-character codes are rejected');
+-- The spreadsheet was reviewed, then an independent edit changed the row.
+create temporary table reviewed_import as select jsonb_build_object(
+  'batchId','bc000000-0000-4000-8000-000000000099',
+  'products',jsonb_build_array(jsonb_build_object('code','000123','basePriceCents',2700,
+    'expectedProduct',jsonb_build_object('id',id,'revision',edit_revision)))) payload
+  from public.products where restaurant_id='2c000000-0000-4000-8000-000000000001' and code='000123';
+select lives_ok($$select public.import_products_batch('2c000000-0000-4000-8000-000000000001',(select payload from reviewed_import),'update')$$,'reviewed price import commits');
+select is((select base_price_cents from public.products where id='4c000000-0000-4000-8000-000000000001'),2700::bigint,'independent read confirms imported price');
+select lives_ok($$select public.import_products_batch('2c000000-0000-4000-8000-000000000001',(select payload from reviewed_import),'update')$$,'same receipt replays despite a newer product revision');
+select throws_ok($$select public.import_products_batch('2c000000-0000-4000-8000-000000000001',
+  jsonb_set((select payload from reviewed_import),'{batchId}','"bc000000-0000-4000-8000-000000000098"'),'update')$$,
+  'PT409','IMPORT_REVIEW_CHANGED','second batch with stale price review aborts');
+select throws_ok($$select public.import_products_batch('2c000000-0000-4000-8000-000000000001',
+  '[{"code":"000123","basePriceCents":100}]','update')$$,'PT409','IMPORT_REVIEW_CHANGED','legacy array cannot overwrite a price without reviewing it');
+select throws_ok($$select public.import_products_batch('2c000000-0000-4000-8000-000000000001',
+  '{"options":[{"productCode":"000123","groupCode":"G","optionCode":"O","priceDeltaCents":100}]}','upsert')$$,
+  'PT409','IMPORT_REVIEW_CHANGED','legacy option-only update must review its parent product');
+select is((select base_price_cents from public.products where id='4c000000-0000-4000-8000-000000000001'),2700::bigint,'rejected and repeated batches preserve the confirmed price');
 select set_config('request.jwt.claim.sub','1c000000-0000-4000-8000-000000000002',true);
 select set_config('request.jwt.claims','{"sub":"1c000000-0000-4000-8000-000000000002","role":"authenticated","aal":"aal1"}',true);
 select is(public.import_products_batch('2c000000-0000-4000-8000-000000000002',

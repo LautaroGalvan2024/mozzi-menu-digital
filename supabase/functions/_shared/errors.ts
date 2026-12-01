@@ -17,6 +17,17 @@ type SafeDatabaseError = {
 };
 
 const DATABASE_ERROR_MAP: Readonly<Record<string, SafeDatabaseError>> = {
+  IMPORT_REVIEW_CHANGED: {
+    status: 409,
+    code: "IMPORT_REVIEW_CHANGED",
+    message:
+      "El catálogo cambió desde la revisión. Volvé a comparar los precios antes de importar.",
+  },
+  CATALOG_PROMO_ABOVE_BASE: {
+    status: 422,
+    code: "IMPORT_VALUE_INVALID",
+    message: "El precio promocional supera al precio habitual. Revisá los importes.",
+  },
   SELLER_NOT_AVAILABLE: {
     status: 422,
     code: "SELLER_NOT_AVAILABLE",

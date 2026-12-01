@@ -6,7 +6,7 @@ import { detectImportMapping, normalizeImportMapping } from '../lib/import-mappi
 const mocks = vi.hoisted(() => ({ from: vi.fn() }))
 vi.mock('../lib/supabase/client', () => ({ supabase: { from: mocks.from } }))
 const restaurantId = '10000000-0000-4000-8000-000000000001'
-const product = (code: string, index = 1, deleted_at: string | null = null): ImportCatalogProduct => ({ id: `20000000-0000-4000-8000-${String(index).padStart(12, '0')}`, restaurant_id: restaurantId, code, deleted_at })
+const product = (code: string, index = 1, deleted_at: string | null = null): ImportCatalogProduct => ({ id: `20000000-0000-4000-8000-${String(index).padStart(12, '0')}`, restaurant_id: restaurantId, code, deleted_at, edit_revision: 7, base_price_cents: 9900, promotional_price_cents: null })
 const data = (identities: { code?: string; id?: string }[]): ImportData => ({ products: identities.map((identity, index) => ({ rowRef: String(index + 2), name: 'Same name', category: 'General', basePriceCents: 100, ...identity })), groups: [], options: [], errors: [] })
 
 describe('catalog import review identities', () => {

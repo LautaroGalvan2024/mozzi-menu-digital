@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { Link, MemoryRouter, Route, Routes } from 'react-router'
+import { Link, createMemoryRouter, RouterProvider } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { queryKeys } from '../../lib/queryKeys'
 import { currentProductPrice } from '../../lib/money'
@@ -19,10 +19,13 @@ vi.mock('../../lib/supabase/client', () => ({
   publicAssetUrl: () => null,
   supabase: {
     from: mocks.from,
-    rpc: (name: string, args: unknown) => name === 'get_catalog_stock' ? mocks.stock(args) : mocks.rpc(name, args),
+    rpc: (name: string, args: unknown) => name === 'get_catalog_stock' ? mocks.stock(args) : { abortSignal: () => mocks.rpc(name, args) },
     storage: { from: vi.fn() },
   },
 }))
+
+vi.mock('../auth/AuthProvider', () => ({ useAuth: () => ({ user: { id: '70000000-0000-4000-8000-000000000001' } }) }))
+vi.mock('../restaurants/useRestaurant', () => ({ useRestaurant: () => ({ data: { timezone: 'America/Argentina/Buenos_Aires' } }) }))
 
 vi.mock('../restaurants/RestaurantScope', () => ({
   useRestaurantScope: () => ({
@@ -37,41 +40,23 @@ vi.mock('../restaurants/RestaurantScope', () => ({
 }))
 
 function renderNewProductRoute() {
-  const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  })
-  return render(
-    <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={['/admin/catalogo/productos/nuevo']}>
-        <Routes>
-          <Route
-            path="/admin/catalogo/productos/nuevo"
-            element={<ProductEditorPage />}
-          />
-          <Route
-            path="/admin/catalogo/productos"
-            element={<h1>Listado de productos</h1>}
-          />
-        </Routes>
-      </MemoryRouter>
-    </QueryClientProvider>,
-  )
+  return renderExistingProductRoute('nuevo')
 }
 
 function renderExistingProductRoute(
   productId: string,
   queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
 ) {
-  return render(
-    <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={[`/admin/catalogo/productos/${productId}`]}>
-        <Routes>
-          <Route path="/admin/catalogo/productos/:productId" element={<ProductEditorPage />} />
-          <Route path="/admin/catalogo/productos" element={<><h1>Listado de productos</h1><Link to={`/admin/catalogo/productos/${productId}`}>Volver a editar</Link></>} />
-        </Routes>
-      </MemoryRouter>
-    </QueryClientProvider>,
-  )
+  const router = createMemoryRouter([
+    { path: '/admin/catalogo/productos/:productId', element: <ProductEditorPage /> },
+    { path: '/admin/catalogo/productos', element: <><h1>Listado de productos</h1><Link to={`/admin/catalogo/productos/${productId}`}>Volver a editar</Link></> },
+  ], { initialEntries: [`/admin/catalogo/productos/${productId}`] })
+  return render(<QueryClientProvider client={queryClient}><RouterProvider router={router} /></QueryClientProvider>)
+}
+function receipt(operationId: string, product: { id: string; code: string; basePriceCents: number; promotionalPriceCents: number | null; promotionStartsAt: string | null; promotionEndsAt: string | null }) {
+  return { data: { operationId, id: product.id, code: product.code || 'SKU-1', editRevision: 2, prices: {
+    basePriceCents: product.basePriceCents, promotionalPriceCents: product.promotionalPriceCents, promotionStartsAt: product.promotionStartsAt, promotionEndsAt: product.promotionEndsAt,
+  } }, error: null }
 }
 
 const existingId = '30000000-0000-4000-8000-000000000001'
@@ -89,7 +74,7 @@ function mockExistingProduct(
   const categories = mocks.from.getMockImplementation()!
   mocks.from.mockImplementation((table: string) => {
     if (table === 'categories') return categories(table)
-    if (table === 'products') return { select: () => ({ eq: () => ({ eq: () => ({ single: async () => ({ data: { id: existingId, category_id: mocks.categories[0]!.id, code: 'FUN-1', name: 'Funda', description: '', base_price_cents: 10000, promotional_price_cents: null, promotion_starts_at: null, promotion_ends_at: null, image_path: null, active: true, available: true, featured: false, sort_order: 0, ...productOverrides() }, error: null }) }) }) }) }
+    if (table === 'products') return { select: () => ({ eq: () => ({ eq: () => ({ single: async () => ({ data: { id: existingId, category_id: mocks.categories[0]!.id, edit_revision: 1, code: 'FUN-1', name: 'Funda', description: '', base_price_cents: 10000, promotional_price_cents: null, promotion_starts_at: null, promotion_ends_at: null, image_path: null, active: true, available: true, featured: false, sort_order: 0, ...productOverrides() }, error: null }) }) }) }) }
     if (table === 'product_option_groups') return { select: () => ({ eq: () => ({ eq: () => ({ eq: () => ({ order: async () => ({ data: [], error: null }) }) }) }) }) }
     if (table === 'product_quantity_prices') return { select: () => ({ eq: () => ({ eq: () => ({ eq: () => ({ order: async () => ({ data: quantityPrices(), error: null }) }) }) }) }) }
     throw new Error(`Unexpected table: ${table}`)
@@ -105,7 +90,7 @@ describe('new product route', () => {
     localStorage.clear()
     mocks.from.mockReset()
     mocks.rpc.mockReset()
-    mocks.rpc.mockResolvedValue({ data: null, error: null })
+    mocks.rpc.mockImplementation(async (_name, { p_operation_id, p_product }) => receipt(p_operation_id, p_product))
     mocks.stock.mockReset()
     mocks.stock.mockResolvedValue({ data: { policy: { mode: 'enforced', version: '1', cutoverId: null, businessConfirmed: true, businessPolicy: null }, items: [] }, error: null })
     mocks.categories = [{
@@ -142,9 +127,9 @@ describe('new product route', () => {
     await user.selectOptions(screen.getByLabelText('Modalidad por cantidad'), 'threshold')
     await user.type(screen.getByLabelText('Precio unitario desde el mínimo'), '80')
     await user.selectOptions(screen.getByLabelText('Modalidad por cantidad'), 'bundles')
-    expect(screen.getByLabelText('Precio total para 2 unidades')).toHaveValue(180)
+    expect(screen.getByLabelText('Precio total para 2 unidades')).toHaveValue('180')
     await user.selectOptions(screen.getByLabelText('Modalidad por cantidad'), 'threshold')
-    expect(screen.getByLabelText('Precio unitario desde el mínimo')).toHaveValue(80)
+    expect(screen.getByLabelText('Precio unitario desde el mínimo')).toHaveValue('80')
     await user.click(screen.getByRole('button', { name: 'Guardar producto' }))
     expect(mocks.rpc).toHaveBeenCalledWith('save_product_catalog_with_stock', expect.objectContaining({ p_product: expect.objectContaining({ quantityThreshold: { minimumQuantity: 3, unitPriceCents: 8000 } }) }))
     expect(mocks.rpc.mock.calls[0]?.[1].p_product).not.toHaveProperty('quantityPrices')
@@ -372,7 +357,7 @@ describe('new product route', () => {
     await screen.findByLabelText('Nombre')
     await openSection('Promociones y precios especiales')
     const input = screen.getByLabelText('Precio promocional')
-    expect(input).toHaveValue(promotionalPriceCents / 100)
+    expect(input).toHaveValue(String(promotionalPriceCents / 100))
     await user.clear(input)
     expect(input).toBeVisible()
     expect(screen.getByText('Sin promoción: se usa el precio base.')).toBeVisible()
@@ -391,17 +376,17 @@ describe('new product route', () => {
       promotional_price_cents: 0, promotion_starts_at: '2026-01-01T00:00:00Z', promotion_ends_at: '2026-12-31T23:59:59Z',
     }
     mockExistingProduct(() => [], () => savedPromotion)
-    mocks.rpc.mockImplementation(async (_name, { p_product }) => {
+    mocks.rpc.mockImplementation(async (_name, { p_operation_id, p_product }) => {
       savedPromotion = { promotional_price_cents: p_product.promotionalPriceCents, promotion_starts_at: p_product.promotionStartsAt, promotion_ends_at: p_product.promotionEndsAt }
-      return { data: null, error: null }
+      return receipt(p_operation_id, p_product)
     })
     renderExistingProductRoute(existingId)
     await screen.findByLabelText('Nombre')
     await openSection('Promociones y precios especiales')
-    expect(screen.getByLabelText('Precio promocional')).toHaveValue(0)
+    expect(screen.getByLabelText('Precio promocional')).toHaveValue('0')
     expect(screen.getByRole('status')).toHaveTextContent('el producto se ofrece sin cargo')
     await user.click(screen.getByRole('button', { name: 'Quitar promoción' }))
-    expect(screen.getByLabelText('Precio promocional')).toHaveValue(null)
+    expect(screen.getByLabelText('Precio promocional')).toHaveValue('')
     expect(screen.getByLabelText('Precio promocional')).toBeVisible()
     expect(screen.getByLabelText('Promoción desde')).toHaveValue('')
     expect(screen.getByLabelText('Promoción hasta')).toHaveValue('')
@@ -411,8 +396,8 @@ describe('new product route', () => {
     await user.click(screen.getByRole('link', { name: 'Volver a editar' }))
     await screen.findByLabelText('Precio base')
     await openSection('Promociones y precios especiales')
-    expect(screen.getByLabelText('Precio promocional')).toHaveValue(null)
-    expect(screen.getByLabelText('Precio base')).toHaveValue(100)
+    expect(screen.getByLabelText('Precio promocional')).toHaveValue('')
+    expect(screen.getByLabelText('Precio base')).toHaveValue('100')
     expect(screen.queryByRole('button', { name: 'Quitar promoción' })).not.toBeInTheDocument()
   })
 
@@ -521,7 +506,7 @@ describe('new product route', () => {
     const user = userEvent.setup()
     let persistedQuantityPrices: Array<{ id: string; quantity: number; total_price_cents: number }> = []
     mockExistingProduct(() => persistedQuantityPrices)
-    mocks.rpc.mockImplementation(async (name: string, args: { p_product?: { quantityPrices?: Array<{ quantity: number; totalPriceCents: number }> } }) => {
+    mocks.rpc.mockImplementation(async (name: string, args: { p_operation_id: string; p_product: Parameters<typeof receipt>[1] & { quantityPrices?: Array<{ quantity: number; totalPriceCents: number }> } }) => {
       if (name === 'save_product_catalog_with_stock') {
         persistedQuantityPrices = (args.p_product?.quantityPrices ?? []).map((rule, index) => ({
           id: `60000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`,
@@ -529,7 +514,7 @@ describe('new product route', () => {
           total_price_cents: rule.totalPriceCents,
         }))
       }
-      return { data: null, error: null }
+      return receipt(args.p_operation_id, args.p_product)
     })
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     renderExistingProductRoute(existingId, queryClient)
@@ -548,7 +533,70 @@ describe('new product route', () => {
     })
     await user.click(screen.getByRole('link', { name: 'Volver a editar' }))
 
-    expect(await screen.findByLabelText('Precio total para 2 unidades')).toHaveValue(300000)
+    expect(await screen.findByLabelText('Precio total para 2 unidades')).toHaveValue('300000')
+  })
+
+  it('keeps the original revision after a refresh and merges only edits that do not overwrite another price', async () => {
+    let version = 1
+    mockExistingProduct(() => [], () => ({ edit_revision: version, base_price_cents: version === 1 ? 10000 : 13000 }))
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    renderExistingProductRoute(existingId, client)
+    const price = await screen.findByLabelText('Precio base')
+    await userEvent.clear(price)
+    await userEvent.type(price, '1.250,50')
+    await userEvent.type(screen.getByLabelText('Descripción'), 'Nueva medida')
+    version = 2
+    await client.invalidateQueries({ queryKey: queryKeys.productEditors('10000000-0000-4000-8000-000000000001') })
+    mocks.rpc.mockResolvedValueOnce({ data: null, error: { code: 'PT409', message: 'PRODUCT_VERSION_CONFLICT' } })
+    await userEvent.click(screen.getByRole('button', { name: 'Guardar producto' }))
+    expect(mocks.rpc.mock.calls[0]![1].p_product).toMatchObject({ expectedRevision: 1, basePriceCents: 125050 })
+    expect(price).toHaveValue('1.250,50')
+    await userEvent.click(screen.getByRole('button', { name: 'Revisar versión vigente' }))
+    expect(price).toHaveValue('130')
+    expect(screen.getByText(/Tu edición: 1.250,50/)).toBeVisible()
+    expect(screen.getByLabelText('Descripción')).toHaveValue('Nueva medida')
+    await userEvent.click(screen.getByRole('button', { name: 'Guardar producto' }))
+    expect(mocks.rpc.mock.calls[1]![1].p_product).toMatchObject({ expectedRevision: 2, basePriceCents: 13000, description: 'Nueva medida' })
+    await screen.findByRole('heading', { name: 'Listado de productos' })
+  })
+
+  it('retains an uncertain save on an empty response and reads its receipt without sending a second mutation', async () => {
+    mockExistingProduct()
+    mocks.rpc.mockResolvedValueOnce({ data: null, error: null })
+    renderExistingProductRoute(existingId)
+    await userEvent.type(await screen.findByLabelText('Descripción'), 'Otro tamaño')
+    await userEvent.click(screen.getByRole('button', { name: 'Guardar producto' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('no devolvió la confirmación')
+    expect(screen.queryByRole('heading', { name: 'Listado de productos' })).not.toBeInTheDocument()
+    const attempt = mocks.rpc.mock.calls[0]![1]
+    mocks.rpc.mockResolvedValueOnce(receipt(attempt.p_operation_id, attempt.p_product))
+    await userEvent.click(screen.getByRole('button', { name: 'Consultar resultado' }))
+    await screen.findByRole('heading', { name: 'Listado de productos' })
+    expect(mocks.rpc.mock.calls.map(call => call[0])).toEqual(['save_product_catalog_with_stock', 'get_product_save_result'])
+    expect(mocks.rpc.mock.calls[1]![1]).toEqual({ p_restaurant_id: attempt.p_restaurant_id, p_operation_id: attempt.p_operation_id })
+  })
+
+  it('preserves exact promotion instants and displays them in the store time zone', async () => {
+    const start = '2026-05-10T11:30:45.125Z'
+    const end = '2026-05-10T12:30:59.999Z'
+    mockExistingProduct(() => [], () => ({ promotional_price_cents: 90, promotion_starts_at: start, promotion_ends_at: end }))
+    renderExistingProductRoute(existingId)
+    await userEvent.type(await screen.findByLabelText('Descripción'), 'Test')
+    await openSection('Promociones y precios especiales')
+    expect(screen.getByLabelText('Promoción desde')).toHaveValue('2026-05-10T08:30')
+    await userEvent.click(screen.getByRole('button', { name: 'Guardar producto' }))
+    expect(mocks.rpc.mock.calls[0]![1].p_product).toMatchObject({ promotionStartsAt: start, promotionEndsAt: end })
+  })
+
+  it('keeps an unsaved edit when the merchant cancels navigation', async () => {
+    mockExistingProduct()
+    renderExistingProductRoute(existingId)
+    await userEvent.type(await screen.findByLabelText('Descripción'), 'Todavía editando')
+    await userEvent.click(screen.getByRole('link', { name: 'Volver' }))
+    await screen.findByText('¿Salir de la edición?')
+    await userEvent.click(screen.getByRole('button', { name: 'Cancelar' }))
+    expect(screen.getByLabelText('Descripción')).toHaveValue('Todavía editando')
+    expect(screen.getByText('Cambios sin guardar')).toBeVisible()
   })
 
   it('rejects duplicate quantity rules before calling the RPC', async () => {
@@ -608,7 +656,7 @@ describe('new product route', () => {
           eq: () => ({
             eq: () => ({
               single: async () => ({
-                data: { id: productId, category_id: mocks.categories[0]!.id, code: 'BUR-1', name: 'Burger', description: '', base_price_cents: 10000, promotional_price_cents: null, promotion_starts_at: null, promotion_ends_at: null, image_path: null, active: true, available: true, featured: false, sort_order: 0 },
+                data: { id: productId, category_id: mocks.categories[0]!.id, edit_revision: 1, code: 'BUR-1', name: 'Burger', description: '', base_price_cents: 10000, promotional_price_cents: null, promotion_starts_at: null, promotion_ends_at: null, image_path: null, active: true, available: true, featured: false, sort_order: 0 },
                 error: null,
               }),
             }),
@@ -631,7 +679,7 @@ describe('new product route', () => {
 
     expect(await screen.findByRole('heading', { name: 'Editar producto' })).toBeVisible()
     expect(optionIn).toHaveBeenCalledWith('option_group_id', [groupId])
-    expect(screen.getByLabelText('Precio total para 2 unidades')).toHaveValue(180)
+    expect(screen.getByLabelText('Precio total para 2 unidades')).toHaveValue('180')
     const user = userEvent.setup()
     await openSection('Código y organización')
     await user.clear(screen.getByLabelText('Código / SKU (opcional)'))

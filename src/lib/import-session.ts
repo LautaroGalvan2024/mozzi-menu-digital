@@ -18,9 +18,42 @@ export interface ImportSession {
   mode: ImportMode
   data: ImportData
   submitted: boolean
+  priceReview?: ImportPriceReview
   result?: ImportResult
   images: Record<string, ImportImageAttempt>
 }
+
+const priceReviewSchema = z.object({
+  useFilePrices: z.boolean(),
+  protectOptionPrices: z.literal(true).optional(),
+  existing: z.record(z.string(), z.object({
+    id: z.string().uuid(), revision: z.number().int().safe().nonnegative(), base: z.number().int().safe().nonnegative(),
+  })),
+})
+type ImportPriceReview = z.infer<typeof priceReviewSchema>
+
+export function reviewedImportProducts(session: ImportSession) {
+  if (!session.priceReview) return session.data.products
+  const review = session.priceReview
+  return session.data.products.map(product => {
+    const match = Object.hasOwn(review.existing, product.rowRef) ? review.existing[product.rowRef] : undefined
+    if (!match) return { ...product, expectedProduct: null }
+    const expectedProduct = { id: match.id, revision: match.revision }
+    if (review.useFilePrices) return { ...product, expectedProduct }
+    const { promotionalPriceCents: _promo, promotionStartsAt: _start, promotionEndsAt: _end, ...rest } = product
+    return { ...rest, basePriceCents: match.base, expectedProduct }
+  })
+}
+
+export function reviewedImportOptions(session: ImportSession) {
+  return session.priceReview?.protectOptionPrices && !session.priceReview.useFilePrices
+    ? session.data.options.map(option => ({ ...option, preserveExistingPrice: true }))
+    : session.data.options
+}
+
+export const rejectedImportReceipt = z.object({
+  status: z.literal('rejected'), batchId: z.string().uuid(), replacementBatchId: z.string().uuid(), code: z.string(),
+})
 
 const key = (restaurantId: string) => `catalog-import:v1:${restaurantId}`
 interface ImportReceipt {
@@ -41,6 +74,7 @@ interface SessionStore {
 }
 
 const sessionSchema = z.object({
+  priceReview: priceReviewSchema.optional(),
   batchId: z.string().uuid(), fingerprint: z.string().length(64), contentFingerprint: z.string().length(64), fileName: z.string(),
   mode: z.enum(['create_or_update', 'create_only', 'skip_existing', 'update_only']), submitted: z.boolean(), result: importResultSchema.optional(),
   images: z.record(z.string(), z.object({ path: z.string(), expectedPath: z.string().nullable(), associated: z.boolean() })),
@@ -161,9 +195,10 @@ export async function withImportSubmission<T>(restaurantId: string, session: Imp
   return withImportLock(`catalog-import-submit:${restaurantId}:${session.batchId}`, async () => callback(await persistImportSession(restaurantId, session)))
 }
 
-// Only after an authoritative rollback on a previously unsubmitted batch, inside
-// withImportSubmission. Ambiguous attempts and idempotency conflicts must stay submitted.
-export async function rejectImportSession(restaurantId: string, batchId: string): Promise<ImportSession> {
+// The caller holds the submission lock. A durable rejection can replace an
+// earlier uncertain attempt. A response without a durable receipt may only
+// reopen a batch when the caller verified that its rollback is definitive.
+export async function rejectImportSession(restaurantId: string, batchId: string, replacementBatchId?: string): Promise<ImportSession> {
   return withImportLock(`catalog-import:${restaurantId}`, async () => {
     const store = readStore(restaurantId)
     const saved = store.sessions[batchId]
@@ -176,7 +211,23 @@ export async function rejectImportSession(restaurantId: string, batchId: string)
       return completed
     }
     if (!saved) throw new Error('No pudimos recuperar el registro local de la importación.')
+    if (replacementBatchId && !saved.result) {
+      // A delayed tab gets the same replacement UUID from PostgreSQL. Preserve
+      // that replacement's receipt or pending state if another tab already used it.
+      const receipt = store.receipts[replacementBatchId]
+      const prior = store.sessions[replacementBatchId] ?? receipt
+      const replacement: ImportSession = prior
+        ? 'data' in prior ? prior : { ...prior, data: saved.data, images: {} }
+        : { ...saved, batchId: replacementBatchId, submitted: false }
+      if (!prior) delete replacement.priceReview
+      if (receipt) await verifyReceiptData(receipt, replacement.data)
+      delete store.sessions[batchId]
+      store.order = store.order.filter(id => id !== batchId)
+      await writeSession(restaurantId, store, replacement)
+      return replacement
+    }
     const rejected = saved.result ? saved : { ...saved, submitted: false }
+    if (!saved.result) delete rejected.priceReview
     await writeSession(restaurantId, store, rejected)
     return rejected
   })

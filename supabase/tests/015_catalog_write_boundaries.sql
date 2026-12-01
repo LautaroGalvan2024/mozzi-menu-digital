@@ -32,28 +32,31 @@ select throws_ok($$insert into public.product_option_groups(restaurant_id,produc
 select throws_ok($$update public.product_options set active=false where false$$,'42501','permission denied for table product_options','direct option deactivation cannot race graph validation');
 
 select is(public.save_product_catalog('2f000000-0000-4000-8000-000000000001',
- '{"id":"4f000000-0000-4000-8000-000000000001","categoryId":"3f000000-0000-4000-8000-000000000001","code":"00042","name":"RPC edited","basePriceCents":1000}', '[]')->>'code',
+ '{"id":"4f000000-0000-4000-8000-000000000001","categoryId":"3f000000-0000-4000-8000-000000000001","code":"00042","name":"RPC edited","basePriceCents":1000}'::jsonb ||
+    jsonb_build_object('expectedRevision',(select edit_revision from public.products where id='4f000000-0000-4000-8000-000000000001')), '[]')->>'code',
  '00042','authorized code edit uses the RPC and preserves text');
 select is((select id::text from public.products where code='00042'),'4f000000-0000-4000-8000-000000000001','code edit keeps the same UUID');
 select throws_ok($$select public.save_product_catalog('2f000000-0000-4000-8000-000000000001',
- '{"id":"4f000000-0000-4000-8000-000000000001","categoryId":"3f000000-0000-4000-8000-000000000001","name":"Must rollback","basePriceCents":9000}',
+ '{"id":"4f000000-0000-4000-8000-000000000001","categoryId":"3f000000-0000-4000-8000-000000000001","name":"Must rollback","basePriceCents":9000}'::jsonb ||
+    jsonb_build_object('expectedRevision',(select edit_revision from public.products where id='4f000000-0000-4000-8000-000000000001')),
  '[{"id":"5f000000-0000-4000-8000-000000000001","name":"Zero","minSelect":0,"maxSelect":0,"active":true,"options":[]}]')$$,
  '22023','OPTION_GROUP_SELECTION_INVALID','manual RPC rejects active max zero');
 select throws_ok($$select public.save_product_catalog('2f000000-0000-4000-8000-000000000001',
- '{"id":"4f000000-0000-4000-8000-000000000001","categoryId":"3f000000-0000-4000-8000-000000000001","name":"Must rollback","basePriceCents":9000}',
+ '{"id":"4f000000-0000-4000-8000-000000000001","categoryId":"3f000000-0000-4000-8000-000000000001","name":"Must rollback","basePriceCents":9000}'::jsonb ||
+    jsonb_build_object('expectedRevision',(select edit_revision from public.products where id='4f000000-0000-4000-8000-000000000001')),
  '[{"id":"5f000000-0000-4000-8000-000000000001","name":"Impossible","required":true,"minSelect":2,"maxSelect":2,"options":[{"id":"6f000000-0000-4000-8000-000000000001","name":"One","priceDeltaCents":0,"active":true},{"id":"6f000000-0000-4000-8000-000000000002","name":"Inactive","priceDeltaCents":0,"active":false}]}]')$$,
  '22023','OPTION_GROUP_SELECTION_INVALID','manual RPC counts only active options');
 select is((select name from public.products where id='4f000000-0000-4000-8000-000000000001'),'RPC edited','invalid groups roll back the product write');
 select is((select count(*)::integer from public.product_option_groups where product_id='4f000000-0000-4000-8000-000000000001'),0,'invalid groups leave no partial children');
 
 select lives_ok($$select public.import_products_batch('2f000000-0000-4000-8000-000000000001',
- '{"products":[{"code":"00042","basePriceCents":1000}],"optionGroups":[{"productCode":"00042","groupCode":"G","name":"Required","required":true,"minSelect":2,"maxSelect":2}],"options":[{"productCode":"00042","groupCode":"G","optionCode":"A","name":"One","priceDeltaCents":0,"active":true},{"productCode":"00042","groupCode":"G","optionCode":"B","name":"Two","active":true}]}','upsert')$$,
+ jsonb_set('{"products":[{"code":"00042","basePriceCents":1000}],"optionGroups":[{"productCode":"00042","groupCode":"G","name":"Required","required":true,"minSelect":2,"maxSelect":2}],"options":[{"productCode":"00042","groupCode":"G","optionCode":"A","name":"One","priceDeltaCents":0,"active":true},{"productCode":"00042","groupCode":"G","optionCode":"B","name":"Two","active":true}]}','{products,0,expectedProduct}',(select jsonb_build_object('id',id,'revision',edit_revision) from public.products where restaurant_id='2f000000-0000-4000-8000-000000000001' and code='00042')),'upsert')$$,
  'import atomically creates a satisfiable required group');
 select lives_ok($$select public.import_products_batch('2f000000-0000-4000-8000-000000000001',
- '{"products":[{"code":"00042","basePriceCents":1200}],"optionGroups":[{"productCode":"00042","groupCode":"G","name":"Required patched","required":true,"minSelect":2,"maxSelect":2}]}','upsert')$$,
+ jsonb_set('{"products":[{"code":"00042","basePriceCents":1200}],"optionGroups":[{"productCode":"00042","groupCode":"G","name":"Required patched","required":true,"minSelect":2,"maxSelect":2}]}','{products,0,expectedProduct}',(select jsonb_build_object('id',id,'revision',edit_revision) from public.products where restaurant_id='2f000000-0000-4000-8000-000000000001' and code='00042')),'upsert')$$,
  'partial import preserves existing active options omitted from the batch');
 select throws_ok($$select public.import_products_batch('2f000000-0000-4000-8000-000000000001',
- '{"products":[{"code":"00042","basePriceCents":9000}],"options":[{"productCode":"00042","groupCode":"G","optionCode":"B","name":"Two","active":false}]}','upsert')$$,
+ jsonb_set('{"products":[{"code":"00042","basePriceCents":9000}],"options":[{"productCode":"00042","groupCode":"G","optionCode":"B","name":"Two","active":false}]}','{products,0,expectedProduct}',(select jsonb_build_object('id',id,'revision',edit_revision) from public.products where restaurant_id='2f000000-0000-4000-8000-000000000001' and code='00042')),'upsert')$$,
  '22023','OPTION_GROUP_SELECTION_INVALID','import cannot disable an option required by the final group');
 select is((select base_price_cents::text from public.products where code='00042'),'1200','failed option patch also rolls back prices');
 select is((select count(*)::integer from public.product_options o join public.product_option_groups g on g.id=o.option_group_id where g.code='G' and g.product_id='4f000000-0000-4000-8000-000000000001' and o.active),2,'failed option patch keeps the active options');

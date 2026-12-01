@@ -14,7 +14,7 @@ import { readImportFile, MAX_SPREADSHEET_BYTES } from '../../lib/import-file'
 import { detectImportMapping, normalizeImportMapping, type ImportMapping } from '../../lib/import-mapping'
 import { applyImportProfile, listImportProfiles, matchImportProfile } from '../../lib/import-profiles'
 import { buildImportReview, loadImportCatalog } from '../../lib/import-review'
-import { importResultSchema, latestImportSession, persistImportSession, prepareImportSession, rejectImportSession, withImportSubmission, type ImportMode, type ImportResult, type ImportSession } from '../../lib/import-session'
+import { importResultSchema, latestImportSession, persistImportSession, prepareImportSession, rejectImportSession, rejectedImportReceipt, reviewedImportOptions, reviewedImportProducts, withImportSubmission, type ImportMode, type ImportResult, type ImportSession } from '../../lib/import-session'
 import { downloadBlob, importResultWorkbook, importWorkbook } from '../../lib/import-workbook'
 import { supabase } from '../../lib/supabase/client'
 import { useRestaurantScope } from '../restaurants/RestaurantScope'
@@ -23,7 +23,9 @@ import { ImportMappingPanel } from './ImportMappingPanel'
 
 // These RPC errors are thrown inside the atomic import transaction, before any
 // result can commit. Other failures (including idempotency conflicts) stay uncertain.
-const MODE_REJECTION_STATUS: Readonly<Record<string, number>> = { IMPORT_CONFLICT: 409, IMPORT_PRODUCT_NOT_FOUND: 422 }
+const MODE_REJECTION_STATUS: Readonly<Record<string, number>> = { IMPORT_CONFLICT: 409, IMPORT_PRODUCT_NOT_FOUND: 422, IMPORT_VALUE_INVALID: 422 }
+const priceFormat = new Intl.NumberFormat('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+const importAmount = (cents: number) => priceFormat.format(cents / 100)
 interface ImageError { filename: string; message: string }
 interface ServerError { code: string; message: string; path?: string; row?: string | number }
 interface Progress { current: number; total: number; label: string }
@@ -33,10 +35,11 @@ const edgeErrorSchema = z.object({
     code: z.string().regex(/^[A-Z0-9_]+$/).max(80),
     message: z.string().min(1).max(300),
     details: z.object({
+      rejection: rejectedImportReceipt.optional(),
       fields: z.array(z.object({
         path: z.string().max(160),
         message: z.string().min(1).max(300),
-      })).max(50),
+      })).max(50).optional(),
     }).optional(),
   }),
 })
@@ -76,6 +79,7 @@ export function ImportProductsPage() {
   const [matchedProfileName, setMatchedProfileName] = useState<string | null>(null)
   const [reading, setReading] = useState(false)
   const [identityConfirmed, setIdentityConfirmed] = useState(false)
+  const [useFilePrices, setUseFilePrices] = useState(false)
   const [sourceVersion, setSourceVersion] = useState(0)
   const [mappingNotice, setMappingNotice] = useState('')
   const [catalogRevision, setCatalogRevision] = useState(0)
@@ -85,22 +89,31 @@ export function ImportProductsPage() {
   const assistedImport = features.assisted_import
   const currentRestaurant = useRef(selectedRestaurantId)
   const normalized = useMemo(() => sourceSheets && mapping ? normalizeImportMapping(sourceSheets, mapping) : null, [sourceSheets, mapping])
+  const reviewsExisting = mode === 'create_or_update' || mode === 'update_only'
+  const needsCatalog = assistedImport || (reviewsExisting && !!data && !mappingOpen)
   const catalogQuery = useQuery({
     queryKey: ['catalog-import-review', selectedRestaurantId, sourceVersion, catalogRevision],
     queryFn: ({ signal }) => loadImportCatalog(selectedRestaurantId!, signal),
-    enabled: assistedImport && !!selectedRestaurantId && Boolean(sourceSheets || data) && !session?.submitted,
+    enabled: needsCatalog && !!selectedRestaurantId && Boolean(sourceSheets || data) && !session?.submitted,
     retry: false,
-    staleTime: 0,
+    staleTime: Infinity,
+    refetchOnWindowFocus: false,
   })
   const reviewData = mappingOpen ? normalized?.data : data
-  const catalogReview = useMemo(() => assistedImport && reviewData && catalogQuery.data
+  const catalogReview = useMemo(() => needsCatalog && reviewData && catalogQuery.data
     ? buildImportReview(reviewData, mode, catalogQuery.data, mappingOpen ? normalized?.rows : undefined)
-    : null, [assistedImport, reviewData, mode, catalogQuery.data, mappingOpen, normalized?.rows])
+    : null, [needsCatalog, reviewData, mode, catalogQuery.data, mappingOpen, normalized?.rows])
   const catalogChecking = catalogQuery.isFetching || (!catalogQuery.data && !catalogQuery.error)
   const catalogError = catalogQuery.error ? 'No pudimos comprobar los códigos de este comercio. Reintentá para ver cuáles se crearán o actualizarán.' : ''
-  const reviewBlocked = assistedImport && !session?.submitted && (catalogChecking || !!catalogError || !catalogReview || catalogReview.counts.review > 0)
+  const incompatiblePromos = useFilePrices && !mappingOpen ? catalogReview?.rows.filter((row, index) => {
+    const fileProduct = data?.products[index]
+    return row.action === 'update' && fileProduct?.promotionalPriceCents === undefined && row.existing?.promotional_price_cents != null &&
+      fileProduct && row.existing.promotional_price_cents > fileProduct.basePriceCents
+  }) ?? [] : []
+  const reviewBlocked = needsCatalog && !session?.submitted && (catalogChecking || !!catalogError || !catalogReview || catalogReview.counts.review > 0 || incompatiblePromos.length > 0)
 
   function applySession(next: ImportSession, restored = false) {
+    setUseFilePrices(next.priceReview?.useFilePrices ?? false)
     setSession(next)
     setData(next.data)
     setFileName(next.fileName)
@@ -124,6 +137,7 @@ export function ImportProductsPage() {
     zipSelection.current += 1
     setError(null)
     setSourceSheets(null)
+    setUseFilePrices(false)
     setMapping(null)
     setMappingOpen(false)
     setEditingColumns(false)
@@ -285,19 +299,43 @@ export function ImportProductsPage() {
           }
           setProgress({ current: 0, total: data.products.length, label: 'Validando productos' })
         }
+        async function resetRejected(code: string, replacementBatchId?: string) {
+          const next = await rejectImportSession(restaurantId, activeSession.batchId, replacementBatchId)
+          if (currentRestaurant.current !== restaurantId) return
+          applySession(next, next.submitted)
+          if (next.submitted) return
+          setCatalogRevision(revision => revision + 1)
+          setUseFilePrices(false)
+          setError(code === 'IMPORT_REVIEW_CHANGED'
+            ? 'Ninguna fila se aplicó. Revisá los valores actualizados antes de confirmar de nuevo.'
+            : 'El servidor rechazó la importación sin guardar cambios. Podés corregir el archivo o el modo y volver a importar.')
+        }
         let recoveredResult: unknown = null
         const wasSubmitted = activeSession.submitted
         if (wasSubmitted) {
           const recovery = await supabase.rpc('get_catalog_import_result', { p_restaurant_id: restaurantId, p_batch_id: activeSession.batchId })
           if (recovery.error) throw new Error('No pudimos consultar el resultado anterior. Conservamos el mismo lote para reintentar.')
+          const rejection = rejectedImportReceipt.safeParse(recovery.data)
+          if (rejection.success && rejection.data.batchId === activeSession.batchId) {
+            await resetRejected(rejection.data.code, rejection.data.replacementBatchId)
+            return
+          }
           recoveredResult = recovery.data
+        }
+        if (!wasSubmitted && reviewsExisting) {
+          if (!catalogReview || catalogReview.counts.review) throw new Error('Falta revisar los productos actuales.')
+          activeSession.priceReview = {
+            useFilePrices, protectOptionPrices: true,
+            existing: Object.fromEntries(catalogReview.rows.flatMap(row => row.existing
+              ? [[row.rowRef, { id: row.existing.id, revision: row.existing.edit_revision, base: row.existing.base_price_cents }]] : [])),
+          }
         }
         activeSession.submitted = true
         await persistImportSession(restaurantId, activeSession)
         const { data: response, error: invokeError } = recoveredResult
           ? { data: recoveredResult, error: null }
           : await supabase.functions.invoke('import-products', {
-            body: { restaurantId, batchId: activeSession.batchId, mode: activeSession.mode, products: activeSession.data.products, groups: activeSession.data.groups, options: activeSession.data.options },
+            body: { restaurantId, batchId: activeSession.batchId, mode: activeSession.mode, products: reviewedImportProducts(activeSession), groups: activeSession.data.groups, options: reviewedImportOptions(activeSession) },
           })
         if (invokeError) {
           let reported: ServerError[] = [{
@@ -306,11 +344,15 @@ export function ImportProductsPage() {
           }]
           const context = (invokeError as { context?: unknown }).context
           let confirmedRejection = false
+          let replacementBatchId: string | undefined
           if (context instanceof Response) {
             try {
               const payload = edgeErrorSchema.safeParse(await context.clone().json())
               if (payload.success) {
-                confirmedRejection = !wasSubmitted && MODE_REJECTION_STATUS[payload.data.error.code] === context.status
+                const receipt = payload.data.error.details?.rejection
+                if (receipt?.batchId === activeSession.batchId && context.status >= 400 && context.status < 500) replacementBatchId = receipt.replacementBatchId
+                confirmedRejection = !!replacementBatchId || (!wasSubmitted && MODE_REJECTION_STATUS[payload.data.error.code] === context.status) ||
+                  (payload.data.error.code === 'IMPORT_REVIEW_CHANGED' && context.status === 409)
                 const fields = payload.data.error.details?.fields ?? []
                 reported = fields.length
                   ? fields.map((field) => ({
@@ -326,12 +368,7 @@ export function ImportProductsPage() {
           }
           if (currentRestaurant.current === restaurantId) setServerErrors(reported)
           if (confirmedRejection) {
-            const rejected = await rejectImportSession(restaurantId, activeSession.batchId)
-            if (rejected.submitted) throw invokeError
-            if (currentRestaurant.current !== restaurantId) return
-            setSession(rejected)
-            setRecovered(false)
-            setError('El servidor rechazó la importación sin guardar cambios. Podés corregir el modo y volver a importar.')
+            await resetRejected(reported[0]?.code ?? '', replacementBatchId)
             return
           }
           throw invokeError
@@ -463,7 +500,7 @@ export function ImportProductsPage() {
     {reading ? <p className="catalog-inline-progress mt-3" role="status">Leyendo y preparando el archivo…</p> : null}
     {mappingOpen && sourceSheets && mapping && normalized && selectedRestaurantId ? <ImportMappingPanel key={`${selectedRestaurantId}:${sourceVersion}`} sheets={sourceSheets} mapping={mapping} normalized={normalized} restaurantId={selectedRestaurantId} fileName={fileName} matchedProfileName={matchedProfileName} busy={busy || reading} assistance={assistedImport ? { review: catalogReview, checking: catalogChecking, error: catalogError, retry: () => void catalogQuery.refetch() } : undefined} initialColumnsOpen={editingColumns} onChange={setMapping} onContinue={reviewMapping}/> : null}
     {mappingNotice && !mappingOpen ? <p className="mt-4 text-sm" role="status">{mappingNotice}</p> : null}
-    {assistedImport && data && !mappingOpen && !session?.submitted ? <section className="form-card mt-6" aria-label="Resultado previsto de la importación" aria-busy={catalogChecking}>
+    {needsCatalog && data && !mappingOpen && !session?.submitted ? <section className="form-card mt-6" aria-label="Resultado previsto de la importación" aria-busy={catalogChecking}>
       <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
         <p className="metric-mini"><strong>{catalogChecking || catalogError || !catalogReview ? '—' : catalogReview.counts.create}</strong>para crear</p>
         <p className="metric-mini"><strong>{catalogChecking || catalogError || !catalogReview ? '—' : catalogReview.counts.update}</strong>para actualizar</p>
@@ -472,6 +509,27 @@ export function ImportProductsPage() {
       </div>
       {catalogChecking ? <p className="mt-3 text-sm" role="status">Comprobando códigos con el catálogo del comercio…</p> : catalogError ? <div className="mt-3 text-sm" role="alert"><p>{catalogError}</p><button type="button" className="button-secondary mt-3" onClick={() => void catalogQuery.refetch()}>Reintentar comprobación</button></div> : <p className="mt-3 text-xs text-stone-500">Conteos según el catálogo consultado. Se vuelven a validar al confirmar la importación.</p>}
       {!catalogChecking && !catalogError && catalogReview?.counts.review ? <div className="mt-4 rounded-xl bg-amber-50 p-4 text-sm" role="alert"><strong>Revisá estas filas antes de importar</strong><ul className="mt-2 list-disc pl-5">{catalogReview.rows.filter(row => row.action === 'review').slice(0, 50).map((row, index) => <li key={`${row.rowRef}:${index}`}>Fila {row.rowRef}: {row.issues.join(' ')}</li>)}</ul></div> : null}
+      {catalogReview && catalogReview.counts.update > 0 && <fieldset className="mt-4">
+        <legend className="font-semibold">Precios de productos existentes</legend>
+        <label className="mt-2 flex items-start gap-2"><input type="checkbox" checked={useFilePrices} disabled={busy}
+          onChange={event => setUseFilePrices(event.target.checked)} /> Usar los precios y las promociones de la planilla en los productos existentes</label>
+        <p className="mt-2 text-sm">{useFilePrices
+          ? 'Se aplicarán el precio base, los importes de los adicionales y las columnas de promoción relacionadas. Una celda de promoción vacía en una columna relacionada quita ese valor.'
+          : 'Se conservarán el precio base, la promoción y el precio de cada adicional existente. Los productos y adicionales nuevos toman los importes de la planilla.'}</p>
+        <details className="mt-3 text-sm"><summary>Comparar los precios del catálogo con el archivo</summary>
+          <ul className="mt-2 max-h-72 overflow-y-auto">{catalogReview.rows.map((row, index) => {
+            const product = data.products[index]
+            if (row.action !== 'update' || !row.existing || !product) return null
+            const promo = product.promotionalPriceCents
+            return <li className="border-b py-2" key={row.rowRef}><strong>{product.name} · {row.existing.code}</strong>
+              <div>Base actual {importAmount(row.existing.base_price_cents)} · Archivo {importAmount(product.basePriceCents)}</div>
+              <div>Promoción actual {row.existing.promotional_price_cents === null ? 'sin precio promocional' : importAmount(row.existing.promotional_price_cents)}
+                {' · Archivo '}{promo === undefined ? 'conserva la promoción' : promo === null ? 'quita el precio promocional' : importAmount(promo)}</div>
+            </li>
+          })}</ul>
+        </details>
+        {incompatiblePromos.length > 0 && <p role="alert" className="form-error mt-2">El precio de la planilla quedaría por debajo de la promoción vigente en {incompatiblePromos.map(row => row.existing?.code).join(', ')}. Corregí esos importes en la planilla o conservá los precios del catálogo.</p>}
+      </fieldset>}
     </section> : null}
     {data && !mappingOpen?<section className="form-card catalog-import-review mt-4"><h2 className="form-card-title">Vista previa</h2><p className="mt-3 text-sm">Actualizamos por código / SKU o identificador. Los productos que no estén en el archivo y los campos sin relacionar conservan su valor actual.</p>{data.products.some((product)=>!product.code&&!product.id)?<p className="mt-3 rounded-xl bg-amber-50 p-3 text-sm">{data.products.filter((product)=>!product.code&&!product.id).length} filas sin código ni identificador crearán productos nuevos. No se buscan coincidencias por nombre.{mode==='update_only'?' El modo sólo actualizar requiere código o identificador en todas las filas.':''}</p>:null}{!session?.submitted && data.products.some((product) => !product.code && !product.id) && mode !== 'update_only' ? <label className="mt-3 flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1" checked={identityConfirmed} disabled={busy} onChange={(event) => setIdentityConfirmed(event.target.checked)}/>Entiendo que las filas sin código crearán productos nuevos. Para futuras actualizaciones usaré los códigos del resultado.</label> : null}{recovered?<p className="mt-3 text-sm" role="status">Recuperamos una importación anterior. Continuar consulta su resultado y reintenta el mismo lote. Si ya terminó, no vuelve a aplicar los precios. Para aplicarlos de nuevo, usá «Iniciar otra importación con estos datos» después de recuperar el resultado.</p>:null}<div className="mt-4 grid gap-3 sm:grid-cols-4"><p className="metric-mini"><strong>{data.products.length}</strong>productos</p><p className="metric-mini"><strong>{data.groups.length}</strong>grupos</p><p className="metric-mini"><strong>{data.options.length}</strong>opciones</p><p className="metric-mini"><strong>{referencedImages}</strong>imágenes</p></div>{data.errors.length?<div className="mt-5 rounded-2xl bg-red-50 p-4 text-sm text-red-900" role="alert"><strong>Corregí estos errores antes de importar:</strong><ul className="mt-2 list-disc pl-5">{data.errors.slice(0,50).map((item,index)=><li key={`${item}-${index}`}>{item}</li>)}</ul></div>:<div className="catalog-import-preview mt-4"><table className="data-table catalog-import-table" role="table" aria-label="Productos de la vista previa"><thead><tr><th>Código</th><th>Nombre</th><th>Categoría</th><th>Precio</th><th>Imagen</th></tr></thead><tbody>{data.products.slice(0,20).map((product)=><tr key={product.rowRef}><td data-caption="Código">{product.code || (product.id ? 'Se conserva' : 'Automático')}</td><td data-caption="Nombre" data-wide>{product.name}</td><td data-caption="Categoría">{product.category}</td><td data-caption="Precio">{(product.basePriceCents/100).toFixed(2)}</td><td data-caption="Imagen">{product.imageFilename??'—'}</td></tr>)}</tbody></table></div>}{referencedImages&&!zipFile?<p className="mt-4 rounded-xl bg-amber-50 p-3 text-sm text-amber-900">Hay imágenes referenciadas, pero no seleccionaste un ZIP. Podés importar los productos y cargar las imágenes después.</p>:null}{sourceSheets && !session?.submitted ? <button className="button-secondary mr-3 mt-5" disabled={busy || reading} onClick={editMapping}>Volver a relacionar columnas</button> : null}<button className="button-primary mt-5" disabled={busy||reading||reviewBlocked||zipReading||!!zipError||!!(zipFile && (!imageArchive || zipIssues.length))||data.errors.length>0||(mode==='update_only'&&data.products.some((product)=>!product.code&&!product.id))||(!session?.submitted&&!identityConfirmed&&data.products.some((product)=>!product.code&&!product.id))} onClick={()=>void runImport()}>{busy?'Importando…':session?.submitted?'Recuperar o continuar importación':'Importar catálogo'}</button>{progress?<div className="mt-4" role="status"><div className="flex justify-between text-xs text-stone-500"><span>{progress.label}</span><span>{progress.current}/{progress.total}</span></div><progress className="mt-2 w-full" value={progress.current} max={Math.max(1,progress.total)}/></div>:null}</section>:null}
     {result?<div className="mt-5 flex flex-wrap gap-3"><button className="button-secondary" onClick={()=>void downloadResult()}><FileDown className="h-4 w-4"/>Descargar resultado</button><button className="button-secondary" disabled={busy} onClick={()=>void newImport()}>Iniciar otra importación con estos datos</button><p className="w-full text-sm">Una nueva importación creará nuevos productos para las filas sin código ni identificador. Para actualizar, usá el archivo de resultado.</p></div>:null}{result&&referencedImages?<button className="button-secondary mt-4" disabled={busy||!zipFile} onClick={()=>void retryImages()}>Continuar imágenes pendientes</button>:null}{error?<p className="form-error mt-5" role="alert">{error}</p>:null}

@@ -1,3 +1,4 @@
+import { confirmedOrderTotal } from './validation/schemas'
 import type { CartLine } from '../types/domain'
 import type { CheckoutValues } from './validation/schemas'
 import { commerceStorageKey, type CommerceChannel } from './commerce-channel'
@@ -8,7 +9,7 @@ export type StoredCheckoutAttempt = {
   idempotencyKey: string
   createdAt: number
   status?: 'uncertain' | 'rejected'
-  estimatedTotalCents?: number
+  estimatedTotalCents?: number | string
   checkoutMode?: 'whatsapp' | 'online'
   sellerId?: string
 }
@@ -25,7 +26,7 @@ export function readCheckoutAttempt(restaurantSlug: string, channel: CommerceCha
     const attempt = value as Partial<StoredCheckoutAttempt>
     if (typeof attempt.fingerprint !== 'string' || typeof attempt.idempotencyKey !== 'string' || !uuid.test(attempt.idempotencyKey) || typeof attempt.createdAt !== 'number' || !Number.isFinite(attempt.createdAt)) throw new Error()
     if (attempt.version !== undefined && (attempt.version !== 2 || !['uncertain', 'rejected'].includes(attempt.status ?? '') || !/^[a-f0-9]{64}$/.test(attempt.fingerprint))) throw new Error()
-    if (attempt.estimatedTotalCents !== undefined && (!Number.isSafeInteger(attempt.estimatedTotalCents) || attempt.estimatedTotalCents < 0)) throw new Error()
+    if (attempt.estimatedTotalCents !== undefined && !confirmedOrderTotal.safeParse(attempt.estimatedTotalCents).success) throw new Error()
     if (attempt.checkoutMode !== undefined && !['whatsapp', 'online'].includes(attempt.checkoutMode)) throw new Error()
     if (attempt.sellerId !== undefined && (typeof attempt.sellerId !== 'string' || !uuid.test(attempt.sellerId))) throw new Error()
     return attempt as StoredCheckoutAttempt
@@ -96,11 +97,11 @@ export function getCheckoutAttemptKey(restaurantSlug: string, fingerprint: strin
   return idempotencyKey
 }
 
-export function recordCheckoutAttempt(restaurantSlug: string, key: string, fingerprint: string, status: 'uncertain' | 'rejected', estimatedTotalCents?: number, channel: CommerceChannel = 'menu', checkoutMode?: 'whatsapp' | 'online', sellerId?: string): void {
+export function recordCheckoutAttempt(restaurantSlug: string, key: string, fingerprint: string, status: 'uncertain' | 'rejected', estimatedTotalCents?: number | string, channel: CommerceChannel = 'menu', checkoutMode?: 'whatsapp' | 'online', sellerId?: string): void {
   const existing = readCheckoutAttempt(restaurantSlug, channel)
   if (existing && existing.idempotencyKey !== key) throw new Error('Otro intento reemplazó este pedido. Consultá al comercio antes de continuar.')
   const quote = estimatedTotalCents ?? existing?.estimatedTotalCents
-  if (quote !== undefined && (!Number.isSafeInteger(quote) || quote < 0)) throw new Error('El total estimado no es válido. Revisá el carrito antes de enviar.')
+  if (quote !== undefined && !confirmedOrderTotal.safeParse(quote).success) throw new Error('El total estimado no es válido. Revisá el carrito antes de enviar.')
   const mode = checkoutMode ?? existing?.checkoutMode
   const attempt: StoredCheckoutAttempt = { version: 2, fingerprint, idempotencyKey: key, createdAt: existing?.createdAt ?? Date.now(), status, ...(quote !== undefined ? { estimatedTotalCents: quote } : {}), ...(mode ? { checkoutMode: mode } : {}), ...(sellerId ? { sellerId } : {}) }
   try { sessionStorage.setItem(storageKey(restaurantSlug, channel), JSON.stringify(attempt)) }

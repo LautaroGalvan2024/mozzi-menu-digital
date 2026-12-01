@@ -27,6 +27,7 @@ insert into public.product_options(id,restaurant_id,option_group_id,code,name,pr
 
 create function pg_temp.product_payload(p_patch jsonb) returns jsonb language sql as $$
  select '{"id":"4e000000-0000-4000-8000-000000000001","categoryId":"3e000000-0000-4000-8000-000000000001","code":"YERBA","name":"Yerba","description":"","basePriceCents":450000,"promotionalPriceCents":null,"promotionStartsAt":null,"promotionEndsAt":null,"imagePath":null,"active":true,"available":true,"featured":false,"sortOrder":0}'::jsonb || p_patch
+  || jsonb_build_object('expectedRevision',(select edit_revision from public.products where code='YERBA'))
 $$;
 create function pg_temp.base_price(p_quantity integer,p_unit bigint default 450000) returns jsonb language sql as $$
  select private.calculate_product_base_pricing('2e000000-0000-4000-8000-000000000001','4e000000-0000-4000-8000-000000000001',p_quantity,p_unit)
@@ -67,7 +68,10 @@ reset role;
 
 set local role authenticated;
 select lives_ok($$select public.save_product_catalog('2e000000-0000-4000-8000-000000000001',pg_temp.product_payload('{}'),'[]')$$,'legacy save omits the new field');
-select lives_ok($$select public.import_products_batch('2e000000-0000-4000-8000-000000000001','{"products":[{"code":"YERBA","name":"Yerba importada","basePriceCents":450000}],"optionGroups":[],"options":[]}','update')$$,'metadata import still works');
+select lives_ok($$select public.import_products_batch('2e000000-0000-4000-8000-000000000001',
+  jsonb_set('{"products":[{"code":"YERBA","name":"Yerba importada","basePriceCents":450000}],"optionGroups":[],"options":[]}',
+    '{products,0,expectedProduct}',(select jsonb_build_object('id',id,'revision',edit_revision) from public.products where restaurant_id='2e000000-0000-4000-8000-000000000001' and code='YERBA')),
+  'update')$$,'metadata import still works');
 reset role;
 select is((select quantity_threshold_minimum::integer from public.products where code='YERBA'),3,'legacy save and import preserve the active threshold');
 

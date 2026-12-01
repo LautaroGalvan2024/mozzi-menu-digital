@@ -14,12 +14,14 @@ import { responsiveAssetUrls } from '../../lib/images/responsive'
 import { useDebouncedValue } from '../../lib/useDebouncedValue'
 import type { PublicCatalogGroup } from '../../types/domain'
 import { ProductDialog } from './ProductDialog'
-import { RestaurantHoursDialog } from './RestaurantHoursDialog'
 import { usePublicCatalog } from './usePublicCatalog'
+import { queryKeys } from '../../lib/queryKeys'
+import { usePromotionBoundary } from '../../lib/usePromotionBoundary'
 import { fetchPublicCatalogGroup } from './api'
 import './menu-experience.css'
 
 const ActiveCampaignBanners = lazy(() => import('../campaigns/ActiveCampaignBanners').then(module => ({ default: module.ActiveCampaignBanners })))
+const RestaurantHoursDialog = lazy(() => import('./RestaurantHoursDialog').then(module => ({ default: module.RestaurantHoursDialog })))
 
 function RecentOrderLink({ slug }: { slug: string }) {
   const [reference] = useState(() => readOrderRecovery(slug))
@@ -66,7 +68,8 @@ export function PublicMenuPage() {
   const requestedVariantId = params.get('variante') ?? ''
   const requestedCategoryId = params.get('category') ?? ''
   useEffect(() => { setCategoryId(PUBLIC_ID.test(requestedCategoryId) ? requestedCategoryId : '') }, [requestedCategoryId])
-  const linkedProduct = useQuery({ queryKey: ['menu-linked-product', restaurantSlug, requestedProductId], queryFn: () => fetchPublicCatalogGroup(restaurantSlug ?? '', requestedProductId, 'menu'), enabled: Boolean(restaurantSlug && PUBLIC_ID.test(requestedProductId)), retry: false, staleTime: 0 })
+  const linkedProduct = useQuery({ queryKey: queryKeys.publicCatalog.group(restaurantSlug, 'menu', requestedProductId), queryFn: () => fetchPublicCatalogGroup(restaurantSlug ?? '', requestedProductId, 'menu'), enabled: Boolean(restaurantSlug && PUBLIC_ID.test(requestedProductId)), retry: false, staleTime: 0 })
+  usePromotionBoundary([...catalog.groups.flatMap(group => group.variants), ...(linkedProduct.data?.group.variants ?? [])])
   const selectedGroup = catalog.groups.find((group) => group.id === selectedGroupId) ?? (requestedProductId ? linkedProduct.data?.group : undefined)
   const selectedProduct = selectedGroup ? selectedGroup.variants.find(product => product.id === requestedVariantId) ?? catalogGroupPresentation(selectedGroup)?.product ?? null : null
   const closeProduct = () => {
@@ -270,14 +273,16 @@ export function PublicMenuPage() {
       ) : null}
       {selectedProduct && selectedGroup ? <ProductDialog key={selectedProduct.id} product={selectedProduct} variants={selectedGroup.variants} restaurant={restaurant} onClose={closeProduct} onAdd={(line) => { cart.addLine(line); closeProduct() }} /> : null}
       {showHours ? (
-        <RestaurantHoursDialog
-          restaurantName={restaurant.tradeName}
-          timeZone={restaurant.timezone}
-          locale={restaurant.locale}
-          businessHours={catalog.meta.data.businessHours}
-          specialHours={catalog.meta.data.specialHours}
-          onClose={() => setShowHours(false)}
-        />
+        <Suspense fallback={<p role="status">Cargando horarios…</p>}>
+          <RestaurantHoursDialog
+            restaurantName={restaurant.tradeName}
+            timeZone={restaurant.timezone}
+            locale={restaurant.locale}
+            businessHours={catalog.meta.data.businessHours}
+            specialHours={catalog.meta.data.specialHours}
+            onClose={() => setShowHours(false)}
+          />
+        </Suspense>
       ) : null}
     </div>
   )

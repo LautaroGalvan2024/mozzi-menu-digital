@@ -9,10 +9,13 @@ const catalogProductSchema = z.object({
   restaurant_id: z.string().uuid(),
   code: z.string(),
   deleted_at: z.string().nullable(),
+  edit_revision: z.number().int().safe().nonnegative(),
+  base_price_cents: z.number().int().safe().nonnegative(),
+  promotional_price_cents: z.number().int().safe().nonnegative().nullable(),
 })
 export type ImportCatalogProduct = z.infer<typeof catalogProductSchema>
 export type ImportReviewAction = 'create' | 'update' | 'skip' | 'review'
-export interface ImportReviewRow { rowRef: string; sourceRow: number | null; action: ImportReviewAction; issues: string[] }
+export interface ImportReviewRow { rowRef: string; sourceRow: number | null; action: ImportReviewAction; issues: string[]; existing?: ImportCatalogProduct }
 export interface ImportReview { rows: ImportReviewRow[]; counts: Record<ImportReviewAction, number> }
 
 // Same identity rule as the catalog: trim spaces and ignore case, never convert
@@ -25,7 +28,7 @@ export async function loadImportCatalog(restaurantId: string, signal?: AbortSign
   while (true) {
     signal?.throwIfAborted()
     // Include archived codes: they remain reserved and must not be reported as new.
-    let query = supabase.from('products').select('id,restaurant_id,code,deleted_at')
+    let query = supabase.from('products').select('id,restaurant_id,code,deleted_at,edit_revision,base_price_cents,promotional_price_cents')
       .eq('restaurant_id', restaurantId).order('id').limit(500)
     if (after) query = query.gt('id', after)
     if (signal) query = query.abortSignal(signal)
@@ -64,6 +67,7 @@ export function buildImportReview(data: ImportData, mode: ImportMode, catalog: I
     const candidates = code ? byCode.get(code) ?? [] : []
     const active = candidates.filter(candidate => !candidate.deleted_at)
     const existing = product.id ? byId.get(product.id.toLowerCase()) : active.length === 1 ? active[0] : undefined
+    if (existing) row.existing = existing
     if (product.id && (!existing || existing.deleted_at)) row.issues.push('El ID no corresponde a un producto disponible en este comercio. Revisá el archivo de origen.')
     else if (product.id && code && existing && normalizeImportSku(existing.code) !== code) row.issues.push('El código / SKU y el ID corresponden a productos diferentes. Corregí la identidad antes de importar.')
     else if (!product.id && active.length > 1) row.issues.push('El código / SKU coincide con más de un producto. Revisá el catálogo antes de importar.')

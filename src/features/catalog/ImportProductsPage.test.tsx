@@ -139,7 +139,7 @@ describe('catalog import file state', () => {
     [422, 'IMPORT_PRODUCT_NOT_FOUND', 'update_only'],
   ])('allows an explicit mode correction after atomic HTTP %s / %s rollback', async (status, code, rejectedMode) => {
     const user = userEvent.setup()
-    if (rejectedMode === 'update_only') mocks.loadCatalog.mockResolvedValue([{ id: '10000000-0000-4000-8000-000000000002', restaurant_id: '10000000-0000-4000-8000-000000000001', code: 'P-1', deleted_at: null }])
+    if (rejectedMode === 'update_only') mocks.loadCatalog.mockResolvedValue([{ id: '10000000-0000-4000-8000-000000000002', restaurant_id: '10000000-0000-4000-8000-000000000001', code: 'P-1', deleted_at: null, edit_revision: 7, base_price_cents: 9900, promotional_price_cents: null }])
     mocks.invoke.mockResolvedValueOnce({ data: null, error: { context: new Response(JSON.stringify({ error: { code, message: 'El modo elegido no permite importar esta fila.' } }), { status }) } })
       .mockImplementationOnce((_name, request) => Promise.resolve({ data: {
         batchId: request.body.batchId, summary: { created: 0, updated: 1, skipped: 0 }, errors: [],
@@ -199,6 +199,41 @@ describe('catalog import file state', () => {
     expect(screen.getByRole('combobox', { name: 'Cómo importar' })).toBeDisabled()
     expect(mocks.invoke.mock.calls[1]![1].body).toEqual(original)
     expect(screen.queryByText(/sin guardar cambios/)).not.toBeInTheDocument()
+  })
+
+  it.each(['lookup', 'response'])('recovers a lost terminal rejection from the %s with its server-issued replacement', async (source) => {
+    const user = userEvent.setup()
+    const replacement = '10000000-0000-4000-8000-000000000042'
+    mocks.invoke.mockRejectedValueOnce(new Error('connection lost'))
+    const { container, unmount } = renderPage()
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Cómo importar' }), 'create_only')
+    fireEvent.change(container.querySelector<HTMLInputElement>('input[accept^=".xlsx"]')!, { target: { files: [new File(['workbook'], 'catalogo.xlsx')] } })
+    await reviewFile()
+    await screen.findByRole('heading', { name: 'Vista previa' })
+    await user.click(screen.getByRole('button', { name: 'Importar catálogo' }))
+    await screen.findByRole('alert')
+    const original = mocks.invoke.mock.calls[0]![1].body
+    const receipt = { status: 'rejected', batchId: original.batchId, replacementBatchId: replacement, code: 'IMPORT_PRODUCT_CODE_EXISTS' }
+    if (source === 'lookup') mocks.rpc.mockResolvedValueOnce({ data: receipt, error: null })
+    else mocks.invoke.mockResolvedValueOnce({ data: null, error: { context: new Response(JSON.stringify({
+      error: { code: 'IMPORT_CONFLICT', message: 'El código ya existe.', details: { rejection: receipt } },
+    }), { status: 409 }) } })
+    await user.click(screen.getByRole('button', { name: 'Recuperar o continuar importación' }))
+    expect(await screen.findByText(/El servidor rechazó la importación sin guardar cambios/)).toBeVisible()
+    expect(mocks.invoke).toHaveBeenCalledTimes(source === 'lookup' ? 1 : 2)
+    const store = JSON.parse(localStorage.getItem(`catalog-import:v1:${original.restaurantId}`)!)
+    expect(store.latest).toBe(replacement)
+    expect(store.sessions[original.batchId]).toBeUndefined()
+    unmount()
+    renderPage()
+    expect(screen.getByRole('combobox', { name: 'Cómo importar' })).toBeEnabled()
+    mocks.invoke.mockImplementationOnce((_name, request) => Promise.resolve({ data: {
+      batchId: request.body.batchId, summary: { created: 1, updated: 0, skipped: 0 }, errors: [],
+      products: [{ rowRef: '2', id: '10000000-0000-4000-8000-000000000002', code: 'P-1', outcome: 'created' }],
+    }, error: null }))
+    await user.click(screen.getByRole('button', { name: 'Importar catálogo' }))
+    expect(await screen.findByText(/Importación terminada: 1 creados/)).toBeVisible()
+    expect(mocks.invoke.mock.calls.at(-1)![1].body.batchId).toBe(replacement)
   })
 
   it.each([

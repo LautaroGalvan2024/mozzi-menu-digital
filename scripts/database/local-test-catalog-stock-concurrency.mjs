@@ -72,8 +72,9 @@ async function barrier(name) {
 }
 
 function save(f, onHand, expectedVersion, operation = randomUUID(), name = 'Edited case') {
+  const revision = query(`select edit_revision from public.products where id=${literal(f.product)};`)
   return `select 'RESULT:'||public.save_product_catalog_with_stock(${literal(f.tenant)},
-    ${json({ id: f.product, categoryId: f.category, name, basePriceCents: 1000 })},'[]','{}','{}',
+    ${json({ id: f.product, categoryId: f.category, name, basePriceCents: 1000, expectedRevision: revision ? Number(revision) : null })},'[]','{}','{}',
     ${literal(operation)},${onHand === null ? 'null' : json({ onHand: String(onHand), expectedVersion })})::text;`
 }
 
@@ -159,7 +160,7 @@ assertBalance(duplicate, 4, 0, 2, 0)
 assert.equal(query(`select count(*) from public.inventory_operations where restaurant_id=${literal(duplicate.tenant)} and idempotency_key=${literal(commandId)};`), '1')
 
 const twoEditors = fixture()
-await race(auth(twoEditors.actor) + save(twoEditors, 4, '1'), auth(twoEditors.actor) + save(twoEditors, 9, '1'), /INVENTORY_VERSION_CONFLICT/)
+await race(auth(twoEditors.actor) + save(twoEditors, 4, '1'), auth(twoEditors.actor) + save(twoEditors, 9, '1'), /PRODUCT_VERSION_CONFLICT/)
 assertBalance(twoEditors, 4, 0, 2, 0)
 
 // There is no balance row to lock before a product's first stock load. The
@@ -170,7 +171,7 @@ const untrackedAttempt = result(untrackedCheckout)
 assertBalance(untrackedOrderFirst, 0, 0, 1, 1)
 assert.equal(query(`select stock_tracked from public.order_inventory_lines where order_id=${literal(untrackedAttempt.orderId)};`), 'f')
 query(`begin;set local role service_role;
-  select public.reconcile_online_payment(${literal(untrackedAttempt.attemptId)},'optional-race-payment','approved',1000,'ARS',now());
+  select public.reconcile_online_payment(${literal(untrackedAttempt.attemptId)},${literal('optional-race-'+randomUUID())},'approved',1000,'ARS',now());
   reset role;${auth(untrackedOrderFirst.actor)}
   select public.claim_order(${literal(untrackedAttempt.actionId)});
   select public.complete_order(${literal(untrackedAttempt.orderId)});
@@ -188,7 +189,22 @@ const firstZeroBeforeOrder = fixture(null)
 await race(auth(firstZeroBeforeOrder.actor) + save(firstZeroBeforeOrder, 0, null), checkout(firstZeroBeforeOrder), /INSUFFICIENT_STOCK/)
 assertBalance(firstZeroBeforeOrder, 0, 0, 1, 0)
 
-console.log(JSON.stringify({ database: env.PGDATABASE, passed: true, barriers: 8, scenarios: [
+const price = fixture(null)
+const priceArgs = `${literal(price.tenant)},array[${literal(price.product)}::uuid],'{"kind":"base_increase_percent","value":10}'`
+const reviewed = result(query(`begin;${auth(price.actor)}
+  select 'RESULT:'||public.preview_catalog_price_change(${priceArgs})::text; commit;`))
+const operation = randomUUID()
+const apply = auth(price.actor) + `select 'RESULT:'||public.apply_catalog_price_change(
+  ${literal(price.tenant)},${literal(operation)},array[${literal(price.product)}::uuid],
+  '{"kind":"base_increase_percent","value":10}',${literal(reviewed.token)})::text;`
+const [applied, retried] = await race(apply, apply)
+assert.equal(result(applied).updated, 1)
+assert.equal(result(retried).replayed, true)
+assert.equal(query(`select base_price_cents from public.products where id=${literal(price.product)}`), '1100')
+assert.equal(result(query(`begin;${auth(price.actor)} select 'RESULT:'||public.get_catalog_price_change_result(
+  ${literal(price.tenant)},${literal(operation)})::text; commit;`)).operationId, operation)
+
+console.log(JSON.stringify({ database: env.PGDATABASE, passed: true, barriers: 9, scenarios: [
   'checkout first: stale absolute edit waits then fails version check; reservation and catalogue remain intact',
   'editor first: checkout waits, then reserves against newly committed quantity without lost units',
   'editor sets zero first: checkout waits then fails wholly with no order or reservation',
@@ -197,4 +213,5 @@ console.log(JSON.stringify({ database: env.PGDATABASE, passed: true, barriers: 8
   'untracked checkout first: initial zero waits; later approval and delivery preserve the original unrestricted line',
   'initial quantity first: checkout waits and freezes a controlled line against committed stock',
   'initial zero first: checkout waits then rejects without an order or reservation',
+  'simultaneous 10% updates with one operation ID: second connection waits, replays, and reads one 1100-cent price',
 ], fixtures: 'synthetic only; retained with immutable history; physical and reserved ledger sums checked' }))

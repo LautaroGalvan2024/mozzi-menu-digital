@@ -32,7 +32,8 @@ create temporary table optional_orders(label text primary key,id uuid,action_id 
 create function pg_temp.optional_stock(p_product integer,p_quantity text) returns jsonb
 language sql as $$
  select public.save_product_catalog_with_stock(pg_temp.optional_id(2),
-   jsonb_build_object('id',pg_temp.optional_id(p_product),'categoryId',pg_temp.optional_id(3),'name','Optional '||p_product,'basePriceCents',100),
+   jsonb_build_object('id',pg_temp.optional_id(p_product),'categoryId',pg_temp.optional_id(3),'name','Optional '||p_product,'basePriceCents',100,
+     'expectedRevision',(select edit_revision from public.products where id=pg_temp.optional_id(p_product))),
    '[]','{}','{}',extensions.gen_random_uuid(),jsonb_build_object('onHand',p_quantity,'expectedVersion',
      (select version::text from inventory_balances where product_id=pg_temp.optional_id(p_product))))
 $$;

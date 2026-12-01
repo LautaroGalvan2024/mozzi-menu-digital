@@ -21,7 +21,7 @@ async function adminFixture(page: Page, stockReady = true, role: 'restaurant_adm
   }
   const products = [blackId, redId].map((id, index) => ({
     id, category_id: categoryId, code: index ? 'FUN-ROJO' : 'FUN-NEGRO', name: index ? 'Funda roja' : 'Funda negra', description: 'Silicona para iPhone 15',
-    base_price_cents: 950000, promotional_price_cents: null, promotion_starts_at: null, promotion_ends_at: null,
+    edit_revision: 1, base_price_cents: 950000, promotional_price_cents: null, promotion_starts_at: null, promotion_ends_at: null,
     image_path: null, active: true, available: true, featured: false, sort_order: index, family_id: familyId,
     variant_attributes: { Color: index ? 'Rojo' : 'Negro' }, categories: { name: 'Fundas' },
   }))
@@ -95,11 +95,12 @@ async function adminFixture(page: Page, stockReady = true, role: 'restaurant_adm
         const balance = balances.find(item => item.productId === input.p_product.id)!
         Object.assign(balance, { onHand: input.p_stock.onHand, available: String(Number(input.p_stock.onHand) - Number(balance.reserved)), version: '8' })
       }
-      body = { id: input.p_product.id, code: 'FUN-NEGRO', stock: { items: balances.filter(item => item.productId === input.p_product.id) }, replayed: false }
+      body = { id: input.p_product.id, code: 'FUN-NEGRO', editRevision: 2, operationId: input.p_operation_id,
+        prices: { basePriceCents: input.p_product.basePriceCents, promotionalPriceCents: input.p_product.promotionalPriceCents, promotionStartsAt: input.p_product.promotionStartsAt, promotionEndsAt: input.p_product.promotionEndsAt }, stock: { items: balances.filter(item => item.productId === input.p_product.id) }, replayed: false }
     } else if (request.method() === 'POST' && path === '/rest/v1/rpc/save_product_family_with_stock') {
       const input = request.postDataJSON()
       familySaves.push(input)
-      body = { familyId, stock: { items: balances }, replayed: false }
+      body = { id: input.p_family.id, variants: input.p_variants.length, stock: { items: balances }, replayed: false }
     } else if (request.method() === 'POST' && path === '/functions/v1/mercadopago-connect' && request.postDataJSON().action === 'status') {
       expect(request.postDataJSON().restaurantId).toBe(restaurantId)
       body = { configured: true, environment: 'production', readyForPayments: true, connectionEnvironment: 'production', connectionIssue: null, connection: { connected: true } }

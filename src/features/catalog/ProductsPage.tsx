@@ -1,4 +1,4 @@
-import { keepPreviousData, useQuery,useQueryClient } from '@tanstack/react-query'
+import { useQuery,useQueryClient } from '@tanstack/react-query'
 import { ChevronDown, CircleCheck, CircleX, Eye, EyeOff, ImageIcon, ListOrdered, MoreHorizontal, Plus, Search, Star } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link, useLocation } from 'react-router'
@@ -7,40 +7,40 @@ import { ErrorPanel, EmptyState } from '../../components/Feedback'
 import { AdminLoading } from '../../components/AdminFeedback'
 import { AdminDataRegion, AdminDataWorkspace } from '../../components/AdminDataWorkspace'
 import { PageHeader } from '../../components/PageHeader'
-import { formatMoney } from '../../lib/money'
+import { currentProductPrice, formatMoney } from '../../lib/money'
 import { invalidateCatalogQueries } from '../../lib/catalog-cache'
 import { responsiveAssetUrls } from '../../lib/images/responsive'
 import { queryKeys } from '../../lib/queryKeys'
 import { supabase } from '../../lib/supabase/client'
+import { usePromotionBoundary } from '../../lib/usePromotionBoundary'
 import { useDebouncedValue } from '../../lib/useDebouncedValue'
 import { useRestaurantScope } from '../restaurants/RestaurantScope'
 import { useRestaurant } from '../restaurants/useRestaurant'
 import { ProductFamilies } from './ProductFamilies'
+import { safeProductSearch } from './product-search'
 import { ProductImagesExport } from './ProductImagesExport'
 import { OfferOrderDialog } from './OfferOrderDialog'
 import './catalog-admin.css'
 
-const schema=z.object({id:z.string().uuid(),name:z.string(),code:z.string(),description:z.string(),base_price_cents:z.union([z.number(),z.string()]),promotional_price_cents:z.union([z.number(),z.string()]).nullable(),image_path:z.string().nullable(),active:z.boolean(),available:z.boolean(),featured:z.boolean(),sort_order:z.number().int(),category_id:z.string().uuid(),categories:z.object({name:z.string()}).nullable()})
+const schema=z.object({id:z.string().uuid(),name:z.string(),code:z.string(),description:z.string(),base_price_cents:z.union([z.number(),z.string()]),promotional_price_cents:z.union([z.number(),z.string()]).nullable(),promotion_starts_at:z.string().nullable(),promotion_ends_at:z.string().nullable(),image_path:z.string().nullable(),active:z.boolean(),available:z.boolean(),featured:z.boolean(),sort_order:z.number().int(),category_id:z.string().uuid(),categories:z.object({name:z.string()}).nullable()})
 type ToggleField='available'|'active'|'featured'
 const PAGE_SIZE=50
 
-function safeSearch(value:string){return value.trim().replace(/[^\p{L}\p{N}\s-]/gu,' ').replace(/\s+/g,' ').slice(0,120)}
-
 export function ProductsPage(){
   const location = useLocation()
-  const savedCode = z.object({ savedCode: z.string() }).safeParse(location.state)
+  const savedCode = z.object({ restaurantId: z.string(), savedCode: z.string(), savedBasePriceCents: z.number().nullable(), cleanupPending: z.boolean() }).safeParse(location.state)
   const scope=useRestaurantScope();const restaurant=useRestaurant(scope.selected?.id);const client=useQueryClient();const[search,setSearch]=useState('');const[page,setPage]=useState(0);const[mutationError,setMutationError]=useState<string|null>(null);const[busyProductId,setBusyProductId]=useState<string|null>(null)
   const debouncedSearch=useDebouncedValue(search,300)
   const [orderEditor, setOrderEditor] = useState<string | null>(null)
   const [orderSaved, setOrderSaved] = useState<string | null>(null)
-  const normalizedSearch=safeSearch(debouncedSearch)
+  const normalizedSearch=safeProductSearch(debouncedSearch)
   useEffect(()=>setPage(0),[normalizedSearch,scope.selected?.id])
-  const query=useQuery({
+  const query=useQuery<{ rows: z.infer<typeof schema>[]; count: number }>({
     queryKey:[...queryKeys.products(scope.selected?.id),page,normalizedSearch],
     enabled:Boolean(scope.selected),
-    placeholderData:keepPreviousData,
+    placeholderData: (previous, previousQuery) => previousQuery?.queryKey[1] === scope.selected?.id ? previous : undefined,
     queryFn:async({signal})=>{
-      let request=supabase.from('products').select('id,name,code,description,base_price_cents,promotional_price_cents,image_path,active,available,featured,sort_order,category_id,categories(name)',{count:'exact'}).eq('restaurant_id',scope.selected?.id??'').is('deleted_at',null).order('sort_order').order('id').range(page*PAGE_SIZE,page*PAGE_SIZE+PAGE_SIZE-1).abortSignal(signal)
+      let request=supabase.from('products').select('id,name,code,description,base_price_cents,promotional_price_cents,promotion_starts_at,promotion_ends_at,image_path,active,available,featured,sort_order,category_id,categories(name)',{count:'exact'}).eq('restaurant_id',scope.selected?.id??'').is('deleted_at',null).order('sort_order').order('id').range(page*PAGE_SIZE,page*PAGE_SIZE+PAGE_SIZE-1).abortSignal(signal)
       if(normalizedSearch)request=request.or(`name.ilike.%${normalizedSearch}%,code.ilike.%${normalizedSearch}%,description.ilike.%${normalizedSearch}%`)
       const{data,error,count}=await request
       if(error)throw new Error('No se pudieron cargar los productos.')
@@ -48,6 +48,10 @@ export function ProductsPage(){
       return{rows,count:count??rows.length}
     },
   })
+  const pricingTime = usePromotionBoundary((query.data?.rows ?? []).map(row => ({
+    promotionalPriceCents: row.promotional_price_cents === null ? null : Number(row.promotional_price_cents),
+    promotionStartsAt: row.promotion_starts_at, promotionEndsAt: row.promotion_ends_at,
+  })))
   if(query.isLoading||restaurant.isLoading)return <AdminLoading label="Cargando productos…" variant="list" />;if(query.error||restaurant.error)return <ErrorPanel>{query.error?.message??restaurant.error?.message}</ErrorPanel>
   const products=query.data?.rows??[];const total=query.data?.count??0
 
@@ -56,10 +60,16 @@ export function ProductsPage(){
     if(!restaurantId||busyProductId)return
     setBusyProductId(id);setMutationError(null)
     const update=field==='available'?{available:value}:field==='active'?{active:value}:{featured:value}
-    const{error}=await supabase.from('products').update(update).eq('id',id).eq('restaurant_id',restaurantId).select('id').single()
-    if(error)setMutationError('No se pudo actualizar el producto. Verificá tu acceso y volvé a intentar.')
-    else await invalidateCatalogQueries(client,restaurantId)
-    setBusyProductId(null)
+    try {
+      const { data, error } = await supabase.from('products').update(update).eq('id',id).eq('restaurant_id',restaurantId)
+        .eq(field, !value).is('deleted_at', null).select('id').maybeSingle()
+      if (error) throw error
+      if (data?.id !== id) setMutationError('El producto cambió o ya no está disponible. Revisá el estado actualizado.')
+      await invalidateCatalogQueries(client,restaurantId)
+    } catch {
+      setMutationError('No se pudo confirmar el cambio. Volvé a consultar el listado antes de reintentar.')
+      await query.refetch()
+    } finally { setBusyProductId(null) }
   }
 
   return <AdminDataWorkspace className="catalog-data-workspace">
@@ -68,7 +78,7 @@ export function ProductsPage(){
       title="Productos"
       description="Precios, disponibilidad y variantes de tu catálogo."
     />
-    {savedCode.success && savedCode.data.savedCode ? <p className="form-success mb-4" role="status">Producto guardado. Código / SKU: <strong>{savedCode.data.savedCode}</strong></p> : null}
+    {savedCode.success && savedCode.data.restaurantId === scope.selected?.id ? <p className="form-success mb-4" role="status">Producto guardado. Código / SKU: <strong>{savedCode.data.savedCode}</strong>{savedCode.data.savedBasePriceCents !== null ? ` · Precio base confirmado: ${formatMoney(savedCode.data.savedBasePriceCents, restaurant.data?.currency_code, restaurant.data?.locale)}` : ''}{savedCode.data.cleanupPending ? ' · La foto anterior quedó pendiente de limpieza.' : ''}</p> : null}
     {orderSaved && orderSaved === scope.selected?.id ? <p className="form-success mb-4" role="status">El orden de tus ofertas se guardó correctamente.</p> : null}
     <AdminDataRegion className="catalog-data-region">
     <div className="admin-toolbar catalog-command-bar">
@@ -80,6 +90,7 @@ export function ProductsPage(){
       <p className="catalog-command-count" role="status">{total} {total === 1 ? 'producto' : 'productos'}{query.isFetching?' · Actualizando…':''}</p>
       <div className="catalog-command-actions">
         <Link className="button-primary" to="/admin/catalogo/productos/nuevo"><Plus className="h-4 w-4" aria-hidden/>Nuevo producto</Link>
+        <Link className="button-secondary" to={'/admin/catalogo/productos/actualizar-precios' + (search ? '?buscar=' + encodeURIComponent(search) : '')}>Actualizar precios</Link>
         <ProductFamilies key={scope.selected?.id} />
         {scope.selected && restaurant.data?.store_enabled ? <button type="button" className="button-secondary" aria-haspopup="dialog" onClick={() => {
           setOrderSaved(null)
@@ -97,7 +108,8 @@ export function ProductsPage(){
     {products.length===0?<div className="admin-data-results admin-data-scroll"><EmptyState title={normalizedSearch ? 'Sin resultados' : 'Todavía no hay productos'} description={normalizedSearch ? 'Probá con otro nombre o código.' : 'Creá tu primer producto desde el botón de arriba.'}/></div>:<div className="admin-table-shell admin-data-results admin-data-scroll catalog-products-list rounded-xl border border-stone-200 bg-white">
       <div className="catalog-product-heading" aria-hidden><span>Producto</span><div><span>Estado</span><span>Precio</span></div><span /></div>
       {products.map((row)=>{
-        const image=responsiveAssetUrls(row.image_path);const busy=busyProductId===row.id;const hasPromotion=row.promotional_price_cents!==null
+        const image=responsiveAssetUrls(row.image_path);const busy=busyProductId===row.id;const currentPrice = currentProductPrice({ basePriceCents: Number(row.base_price_cents), promotionalPriceCents: row.promotional_price_cents === null ? null : Number(row.promotional_price_cents), promotionStartsAt: row.promotion_starts_at, promotionEndsAt: row.promotion_ends_at }, new Date(pricingTime))
+        const hasPromotion = currentPrice < Number(row.base_price_cents)
         return <article className="catalog-product-line" key={row.id}>
           <Link to={`/admin/catalogo/productos/${row.id}`} className="catalog-product-identity flex items-center gap-3 rounded-lg focus-visible:outline-offset-4">
             {image.src?<img src={image.src} srcSet={image.srcSet} sizes="48px" alt="" loading="lazy" decoding="async" className="h-12 w-12 shrink-0 rounded-lg border border-stone-100 object-cover"/>:<span className="grid h-12 w-12 shrink-0 place-items-center rounded-lg bg-stone-100 text-stone-400"><ImageIcon className="h-5 w-5" aria-hidden/></span>}
@@ -113,7 +125,7 @@ export function ProductsPage(){
               </span>
             </p>
             <div className="catalog-product-price text-sm font-semibold tabular-nums text-stone-950">
-              <p>{formatMoney(row.promotional_price_cents ?? row.base_price_cents, restaurant.data?.currency_code, restaurant.data?.locale)}</p>
+              <p>{formatMoney(currentPrice, restaurant.data?.currency_code, restaurant.data?.locale)}</p>
               {hasPromotion ? <p className="mt-0.5 text-xs font-normal text-stone-500 line-through">{formatMoney(row.base_price_cents, restaurant.data?.currency_code, restaurant.data?.locale)}</p> : null}
             </div>
           </div>

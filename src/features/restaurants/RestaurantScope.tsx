@@ -92,6 +92,7 @@ export function RestaurantScopeProvider({ children }: PropsWithChildren) {
       loading: superAdminEnabled && superAdminQuery.isLoading,
       selectRestaurant: (id) => {
         if (!choices.some((choice) => choice.id === id)) return
+        if (id !== selected?.id && !window.dispatchEvent(new Event('mozzi:before-restaurant-change', { cancelable: true }))) return
         setSelectedId(id)
         // This is a UI preference only. RLS never trusts it for authorization.
         persistSelectedRestaurant(id)

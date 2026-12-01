@@ -293,7 +293,8 @@ set local role authenticated;
 select throws_ok(
   $$select public.save_product_catalog(
     '28000000-0000-4000-8000-000000000001',
-    '{"id":"48000000-0000-4000-8000-000000000001","categoryId":"38000000-0000-4000-8000-000000000001","code":"PIZZA","name":"Partially changed","description":"","basePriceCents":1100,"promotionalPriceCents":null,"promotionStartsAt":null,"promotionEndsAt":null,"imagePath":null,"active":true,"available":true,"featured":false,"sortOrder":0}'::jsonb,
+    '{"id":"48000000-0000-4000-8000-000000000001","categoryId":"38000000-0000-4000-8000-000000000001","code":"PIZZA","name":"Partially changed","description":"","basePriceCents":1100,"promotionalPriceCents":null,"promotionStartsAt":null,"promotionEndsAt":null,"imagePath":null,"active":true,"available":true,"featured":false,"sortOrder":0}'::jsonb ||
+    jsonb_build_object('expectedRevision',(select edit_revision from public.products where id='48000000-0000-4000-8000-000000000001')),
     '[{"id":"58000000-0000-4000-8000-000000000001","name":"Changed group","required":false,"minSelect":0,"maxSelect":1,"sortOrder":0,"active":true,"options":[{"id":"68000000-0000-4000-8000-000000000001","name":"Invalid option","priceDeltaCents":-1,"sortOrder":0,"active":true}]}]'::jsonb,
     '{}'::uuid[], '{}'::uuid[]
   )$$,
@@ -311,7 +312,8 @@ set local role authenticated;
 select is(
   public.save_product_catalog(
     '28000000-0000-4000-8000-000000000001',
-    '{"id":"48000000-0000-4000-8000-000000000001","categoryId":"38000000-0000-4000-8000-000000000001","code":"PIZZA","name":"Saved atomically","description":"New description","basePriceCents":1500,"promotionalPriceCents":1300,"promotionStartsAt":null,"promotionEndsAt":null,"imagePath":null,"active":true,"available":true,"featured":true,"sortOrder":1}'::jsonb,
+    '{"id":"48000000-0000-4000-8000-000000000001","categoryId":"38000000-0000-4000-8000-000000000001","code":"PIZZA","name":"Saved atomically","description":"New description","basePriceCents":1500,"promotionalPriceCents":1300,"promotionStartsAt":null,"promotionEndsAt":null,"imagePath":null,"active":true,"available":true,"featured":true,"sortOrder":1}'::jsonb ||
+    jsonb_build_object('expectedRevision',(select edit_revision from public.products where id='48000000-0000-4000-8000-000000000001')),
     '[{"id":"58000000-0000-4000-8000-000000000004","name":"New group","required":true,"minSelect":1,"maxSelect":1,"sortOrder":0,"active":true,"options":[{"id":"68000000-0000-4000-8000-000000000004","name":"New option","priceDeltaCents":200,"sortOrder":0,"active":true}]}]'::jsonb,
     array['58000000-0000-4000-8000-000000000001']::uuid[],
     array['68000000-0000-4000-8000-000000000001']::uuid[]
@@ -351,7 +353,8 @@ set local role authenticated;
 select throws_ok(
   $$select public.save_product_catalog(
     '28000000-0000-4000-8000-000000000001',
-    '{"id":"48000000-0000-4000-8000-000000000001","categoryId":"38000000-0000-4000-8000-000000000001","code":"PIZZA","name":"Should roll back","description":"","basePriceCents":1500,"promotionalPriceCents":null,"promotionStartsAt":null,"promotionEndsAt":null,"imagePath":null,"active":true,"available":true,"featured":false,"sortOrder":0}'::jsonb,
+    '{"id":"48000000-0000-4000-8000-000000000001","categoryId":"38000000-0000-4000-8000-000000000001","code":"PIZZA","name":"Should roll back","description":"","basePriceCents":1500,"promotionalPriceCents":null,"promotionStartsAt":null,"promotionEndsAt":null,"imagePath":null,"active":true,"available":true,"featured":false,"sortOrder":0}'::jsonb ||
+    jsonb_build_object('expectedRevision',(select edit_revision from public.products where id='48000000-0000-4000-8000-000000000001')),
     '[]'::jsonb,
     array['58000000-0000-4000-8000-000000000002']::uuid[], '{}'::uuid[]
   )$$,
@@ -369,7 +372,8 @@ set local role authenticated;
 select throws_ok(
   $$select public.save_product_catalog(
     '28000000-0000-4000-8000-000000000001',
-    '{"id":"48000000-0000-4000-8000-000000000001","categoryId":"38000000-0000-4000-8000-000000000001","code":"PIZZA","name":"Bad path","description":"","basePriceCents":1500,"promotionalPriceCents":null,"promotionStartsAt":null,"promotionEndsAt":null,"imagePath":"restaurants/28000000-0000-4000-8000-000000000002/products/bad.webp","active":true,"available":true,"featured":false,"sortOrder":0}'::jsonb,
+    '{"id":"48000000-0000-4000-8000-000000000001","categoryId":"38000000-0000-4000-8000-000000000001","code":"PIZZA","name":"Bad path","description":"","basePriceCents":1500,"promotionalPriceCents":null,"promotionStartsAt":null,"promotionEndsAt":null,"imagePath":"restaurants/28000000-0000-4000-8000-000000000002/products/bad.webp","active":true,"available":true,"featured":false,"sortOrder":0}'::jsonb ||
+    jsonb_build_object('expectedRevision',(select edit_revision from public.products where id='48000000-0000-4000-8000-000000000001')),
     '[]'::jsonb, '{}'::uuid[], '{}'::uuid[]
   )$$,
   '22023', 'PRODUCT_IMAGE_PATH_INVALID',

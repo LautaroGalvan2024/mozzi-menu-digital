@@ -1,5 +1,6 @@
 import { queryOptions, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef } from 'react'
+import { usePromotionBoundary } from '../../lib/usePromotionBoundary'
 import { env } from '../../lib/env'
 import {
   fetchPublicCatalogMeta,
@@ -97,7 +98,7 @@ export function usePublicMenu(
     const payloadRevision = query.data?.catalogRevision
     const baseline = observedRevision.current ?? payloadRevision ?? next
     observedRevision.current = Math.max(baseline, next)
-    if (next <= baseline) return
+    if (next <= baseline && (payloadRevision === undefined || payloadRevision >= next)) return
     void Promise.all([
       client.invalidateQueries({
         queryKey: [...queryKeys.publicCatalog.menu(slug, channel), 'cart', productKey],
@@ -126,12 +127,14 @@ export function usePublicMenu(
     })
   }, [channel, client, productKey, query.data?.restaurant.id, slug])
 
+  const pricingTick = usePromotionBoundary(query.data?.categories.flatMap(category => category.products) ?? [])
   const refreshError = query.data ? query.error ?? revision.error : null
   return {
     ...query,
     error: query.data ? null : query.error,
     refreshError,
     catalogRevision: revision.data,
+    pricingTick,
     refresh: () => Promise.all([query.refetch(), revision.refetch()]),
   }
 }

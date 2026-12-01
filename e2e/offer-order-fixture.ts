@@ -61,6 +61,7 @@ export async function offerOrderFixture(page: Page, state = offerOrderState(), s
       if (path === '/rest/v1/products') return route.fulfill({ json: products.map(product => ({
         id: product.id, name: product.name, code: product.code, description: product.description, image_path: product.imagePath,
         base_price_cents: product.basePriceCents, promotional_price_cents: product.promotionalPriceCents, category_id: categoryId,
+        promotion_starts_at: product.promotionStartsAt, promotion_ends_at: product.promotionEndsAt,
         active: true, available: true, featured: false, sort_order: product.sortOrder, categories: { name: 'Almacén' },
       })) })
       const image = items.find(item => item.image_path && path.endsWith('/' + item.image_path))?.image_path

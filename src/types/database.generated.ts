@@ -1274,6 +1274,7 @@ export type Database = {
       }
       products: {
         Row: {
+          edit_revision: number
           quantity_threshold_minimum: number | null
           quantity_threshold_unit_price_cents: number | null
           active: boolean
@@ -1300,6 +1301,7 @@ export type Database = {
           variant_attributes: Json
         }
         Insert: {
+          edit_revision?: number
           quantity_threshold_minimum?: number | null
           quantity_threshold_unit_price_cents?: number | null
           active?: boolean
@@ -1326,6 +1328,7 @@ export type Database = {
           variant_attributes?: Json
         }
         Update: {
+          edit_revision?: number
           quantity_threshold_minimum?: number | null
           quantity_threshold_unit_price_cents?: number | null
           active?: boolean
@@ -1731,6 +1734,26 @@ export type Database = {
       save_store_offer_order: {
         Args: { p_restaurant_id: string; p_expected_revision: string; p_group_ids: string[] }
         Returns: undefined
+      }
+      submit_catalog_import: {
+        Args: { p_restaurant_id: string; p_rows: Json; p_mode: string }
+        Returns: Json
+      }
+      get_product_save_result: {
+        Args: { p_restaurant_id: string; p_operation_id: string }
+        Returns: Json
+      }
+      preview_catalog_price_change: {
+        Args: { p_restaurant_id: string; p_product_ids: string[]; p_action: Json }
+        Returns: Json
+      }
+      apply_catalog_price_change: {
+        Args: { p_restaurant_id: string; p_operation_id: string; p_product_ids: string[]; p_action: Json; p_token: string }
+        Returns: Json
+      }
+      get_catalog_price_change_result: {
+        Args: { p_restaurant_id: string; p_operation_id: string }
+        Returns: Json
       }
       save_product_catalog_with_stock: {
         Args: { p_restaurant_id: string; p_product: Json; p_groups: Json; p_removed_group_ids: string[]; p_removed_option_ids: string[]; p_operation_id: string; p_stock?: Json }

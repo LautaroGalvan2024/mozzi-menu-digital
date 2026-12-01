@@ -1,8 +1,12 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, ImagePlus, Plus, Save, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
-import { Link, Navigate, useNavigate, useParams } from 'react-router'
+import { Link, Navigate, useBlocker, useNavigate, useParams } from 'react-router'
 import { z } from 'zod'
+import { AdminConfirmDialog } from '../../components/AdminConfirmDialog'
+import { localDateTime, dateTimeInZone } from '../campaigns/campaigns'
+import { useAuth } from '../auth/AuthProvider'
+import { useRestaurant } from '../restaurants/useRestaurant'
 import { ErrorPanel, LoadingScreen } from '../../components/Feedback'
 import { PageHeader } from '../../components/PageHeader'
 import { SectionNavigation } from '../../components/SectionNavigation'
@@ -16,58 +20,17 @@ import { invalidateCatalogQueries } from '../../lib/catalog-cache'
 import { queryKeys } from '../../lib/queryKeys'
 import { supabase } from '../../lib/supabase/client'
 import { useRestaurantScope } from '../restaurants/RestaurantScope'
-import { clearProductAttempt, clearProductSave, persistProductSave, recoverProductDraft, recoverProductSave, saveProductAttempt, type ProductSaveAttempt } from './product-draft'
-import { catalogStockError, catalogStockSchema, isDefinitiveCatalogError, parseStockQuantity, type CatalogStockBalance } from './catalog-stock'
+import { clearProductAttempt, clearProductSave, persistProductSave, recoverProductDraft, recoverProductSave, saveProductAttempt, type ProductSaveAttempt, type ProductDraft } from './product-draft'
+import { catalogStockError, catalogStockSchema, isDefinitiveCatalogError, parseStockQuantity } from './catalog-stock'
 
-interface OptionDraft {
-  id: string
-  name: string
-  price: string
-  sortOrder: number
-  active: boolean
-}
-interface GroupDraft {
-  id: string
-  name: string
-  required: boolean
-  minSelect: number
-  maxSelect: number
-  sortOrder: number
-  active: boolean
-  options: OptionDraft[]
-}
-interface QuantityPriceDraft {
-  id: string
-  quantity: number
-  totalPrice: string
-}
-interface ProductDraft {
-  id: string
-  categoryId: string
-  code: string
-  name: string
-  description: string
-  basePrice: string
-  promotionalPrice: string
-  promotionStartsAt: string
-  promotionEndsAt: string
-  imagePath: string | null
-  active: boolean
-  available: boolean
-  featured: boolean
-  sortOrder: number
-  stockQuantity: string
-  stockBaseline: CatalogStockBalance | null
-  quantityPrices: QuantityPriceDraft[]
-  quantityPricingMode: 'bundles' | 'threshold'
-  quantityThresholdMinimum: number
-  quantityThresholdPrice: string
-  groups: GroupDraft[]
-}
+type GroupDraft = ProductDraft['groups'][number]
+type OptionDraft = GroupDraft['options'][number]
+type QuantityPriceDraft = ProductDraft['quantityPrices'][number]
 const categorySchema = z.array(z.object({ id: z.string().uuid(), name: z.string() }))
 const productSchema = z.object({
   id: z.string().uuid(),
   category_id: z.string().uuid(),
+  edit_revision: z.number().int().nonnegative().safe(),
   code: z.string(),
   name: z.string(),
   description: z.string(),
@@ -112,12 +75,14 @@ const quantityPriceSchema = z.array(
     total_price_cents: z.union([z.number(), z.string()]),
   }),
 )
-function toLocal(value: string | null) {
-  if (!value) return ''
-  const date = new Date(value)
-  const offset = date.getTimezoneOffset()
-  return new Date(date.getTime() - offset * 60000).toISOString().slice(0, 16)
-}
+const receiptSchema = z.object({
+  id: z.string().uuid(), operationId: z.string().uuid(), code: z.string().min(1), editRevision: z.number().int().nonnegative().safe(),
+  prices: z.object({
+    basePriceCents: z.number().int().nonnegative().safe(), promotionalPriceCents: z.number().int().nonnegative().safe().nullable(),
+    promotionStartsAt: z.string().nullable(), promotionEndsAt: z.string().nullable(),
+  }),
+})
+const legacyReceiptSchema = z.object({ legacy: z.literal(true), operationId: z.string().uuid(), id: z.string().uuid(), code: z.string().min(1) })
 const productSections = [
   { id: 'basics', label: 'Datos principales' },
   { id: 'pricing', label: 'Promociones y precios especiales' },
@@ -130,15 +95,55 @@ type ProductErrorLocation = { section: ProductSection; field?: string }
 
 export function ProductEditorPage() {
   const { productId } = useParams()
+  const scope = useRestaurantScope()
+  const actorId = useAuth().user?.id
+  return actorId ? <ProductEditor key={JSON.stringify([scope.selected?.id, productId, actorId])} actorId={actorId} /> : <LoadingScreen />
+}
+
+function ProductEditor({ actorId }: { actorId: string }) {
+  const { productId } = useParams()
   const isNew = productId === undefined || productId === 'nuevo'
   const validId = isNew || z.string().uuid().safeParse(productId).success
   const scope = useRestaurantScope()
+  const restaurant = useRestaurant(scope.selected?.id)
+  const timeZone = restaurant.data?.timezone
   const client = useQueryClient()
   const navigate = useNavigate()
   const [draft, setDraft] = useState<ProductDraft | null>(null)
   const [imageFile, setImageFile] = useState<File | null>(null)
   const [saving, setSaving] = useState(false)
   const saveInFlight = useRef(false)
+  const alive = useRef(false)
+  const confirmed = useRef(false)
+  const [baseline, setBaseline] = useState<ProductDraft | null>(null)
+  const [conflict, setConflict] = useState(false)
+  const [reviewFields, setReviewFields] = useState<Array<{ label: string; ours: string; theirs: string }>>([])
+  const [checking, setChecking] = useState(false)
+  const [statusMessage, setStatusMessage] = useState('')
+  const dirty = Boolean(imageFile) || Boolean(draft && baseline && JSON.stringify(draft) !== JSON.stringify(baseline))
+  const blocker = useBlocker(() => !confirmed.current && (dirty || saveInFlight.current))
+  useEffect(() => {
+    alive.current = true
+    return () => { alive.current = false }
+  }, [])
+  useEffect(() => {
+    if (!dirty && !saving) return
+    const warn = (event: BeforeUnloadEvent) => {
+      if (confirmed.current) return
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    const confirmScopeChange = (event: Event) => {
+      if (confirmed.current) return
+      if (saveInFlight.current || !window.confirm('¿Cambiar de comercio y salir de esta edición? Se perderán los cambios que todavía no guardaste.')) event.preventDefault()
+    }
+    window.addEventListener('mozzi:before-restaurant-change', confirmScopeChange)
+    window.addEventListener('beforeunload', warn)
+    return () => {
+      window.removeEventListener('beforeunload', warn)
+      window.removeEventListener('mozzi:before-restaurant-change', confirmScopeChange)
+    }
+  }, [dirty, saving])
   const [section, setSection] = useState<ProductSection>('basics')
   const [error, setError] = useState<string | null>(null)
   const [errorLocation, setErrorLocation] = useState<ProductErrorLocation | null>(null)
@@ -189,13 +194,16 @@ export function ProductEditorPage() {
     // could show an older snapshot while a background refetch is still running.
     gcTime: 0,
     queryFn: async () => {
-      const [p, g, q] = await Promise.all([
-        supabase
-          .from('products')
-          .select('*')
-          .eq('id', productId ?? '')
-          .eq('restaurant_id', scope.selected?.id ?? '')
-          .single(),
+      // Read the revision before the children. Any later change invalidates this draft.
+      const p = await supabase
+        .from('products')
+        .select('*')
+        .eq('id', productId ?? '')
+        .eq('restaurant_id', scope.selected?.id ?? '')
+        .single()
+      if (p.error) throw new Error('No se pudo cargar el producto.')
+      if (p.data?.deleted_at) throw new Error('Este producto fue dado de baja. Los cambios no se pueden aplicar.')
+      const [g, q] = await Promise.all([
         supabase
           .from('product_option_groups')
           .select('*')
@@ -211,7 +219,7 @@ export function ProductEditorPage() {
           .eq('active', true)
           .order('quantity'),
       ])
-      if (p.error || g.error || q.error) throw new Error('No se pudo cargar el producto.')
+      if (g.error || q.error) throw new Error('No se pudo cargar el producto.')
       const parsedProduct = productSchema.parse(p.data),
         groups = groupSchema.parse(g.data),
         quantityPrices = quantityPriceSchema.parse(q.data)
@@ -235,22 +243,66 @@ export function ProductEditorPage() {
       }
     },
   })
-  useEffect(() => {
-    setDraft(null)
-    setImageFile(null)
-    setError(null)
-    setPendingSave(null)
-    setSection('basics')
-    setErrorLocation(null)
-  }, [productId, scope.selected?.id])
+  function readDraft(snapshot: NonNullable<typeof product.data>, balances: NonNullable<typeof stock.data>, timeZone: string): ProductDraft {
+    const p = snapshot.product
+    return {
+      id: p.id, editRevision: p.edit_revision, displayTimeZone: timeZone,
+      originalPromotionStartsAt: p.promotion_starts_at, originalPromotionEndsAt: p.promotion_ends_at,
+      categoryId: p.category_id,
+      code: p.code,
+      name: p.name,
+      description: p.description,
+      basePrice: (Number(p.base_price_cents) / 100).toString(),
+      promotionalPrice: p.promotional_price_cents === null ? '' : (Number(p.promotional_price_cents) / 100).toString(),
+      promotionStartsAt: localDateTime(p.promotion_starts_at, timeZone),
+      promotionEndsAt: localDateTime(p.promotion_ends_at, timeZone),
+      imagePath: p.image_path,
+      active: p.active,
+      available: p.available,
+      featured: p.featured,
+      sortOrder: p.sort_order,
+      stockQuantity: balances.items.find(item => item.productId === p.id)?.onHand ?? '',
+      stockBaseline: balances.items.find(item => item.productId === p.id) ?? null,
+      quantityPricingMode: p.quantity_threshold_minimum === null ? 'bundles' : 'threshold',
+      quantityThresholdMinimum: p.quantity_threshold_minimum ?? 3,
+      quantityThresholdPrice: p.quantity_threshold_unit_price_cents === null ? '' : (Number(p.quantity_threshold_unit_price_cents) / 100).toString(),
+      quantityPrices: snapshot.quantityPrices.map((rule) => ({
+        id: rule.id,
+        quantity: rule.quantity,
+        totalPrice: (Number(rule.total_price_cents) / 100).toString(),
+      })),
+      groups: snapshot.groups.map((g) => ({
+        id: g.id,
+        name: g.name,
+        required: g.required,
+        minSelect: g.min_select,
+        maxSelect: g.max_select,
+        sortOrder: g.sort_order,
+        active: g.active,
+        options: snapshot.options.filter((o) => o.option_group_id === g.id)
+          .map((o) => ({
+            id: o.id,
+            name: o.name,
+            price: (Number(o.price_delta_cents) / 100).toString(),
+            sortOrder: o.sort_order,
+            active: o.active,
+          })),
+      })),
+    }
+  }
   useEffect(() => {
     if (draft || !scope.selected) return
-    const recovered = recoverProductSave(scope.selected.id, isNew ? undefined : productId)
-    if (recovered) { setDraft(recovered.draft); setPendingSave(recovered); return }
-    if (!stock.data) return
+    const recovered = recoverProductSave(scope.selected.id, isNew ? undefined : productId, actorId)
+    if (recovered) {
+      setDraft(recovered.draft)
+      setBaseline(recovered.baseline ?? null)
+      setPendingSave(recovered)
+      return
+    }
+    if (!stock.data || !timeZone) return
     if (isNew && categories.data?.[0]) {
-      setDraft(recoverProductDraft(scope.selected.id) ?? {
-        id: crypto.randomUUID(),
+      const initial = recoverProductDraft(scope.selected.id) ?? {
+        id: crypto.randomUUID(), editRevision: null, displayTimeZone: timeZone, originalPromotionStartsAt: null, originalPromotionEndsAt: null,
         categoryId: categories.data[0].id,
         code: '',
         name: '',
@@ -267,61 +319,21 @@ export function ProductEditorPage() {
         stockQuantity: '',
         stockBaseline: null,
         quantityPrices: [],
-        quantityPricingMode: 'bundles',
+        quantityPricingMode: 'bundles' as const,
         quantityThresholdMinimum: 3,
         quantityThresholdPrice: '',
         groups: [],
-      })
+      }
+      setDraft(initial)
+      setBaseline(initial)
     } else if (product.data) {
-      const p = product.data.product
-      setDraft({
-        id: p.id,
-        categoryId: p.category_id,
-        code: p.code,
-        name: p.name,
-        description: p.description,
-        basePrice: (Number(p.base_price_cents) / 100).toString(),
-        promotionalPrice: p.promotional_price_cents === null ? '' : (Number(p.promotional_price_cents) / 100).toString(),
-        promotionStartsAt: toLocal(p.promotion_starts_at),
-        promotionEndsAt: toLocal(p.promotion_ends_at),
-        imagePath: p.image_path,
-        active: p.active,
-        available: p.available,
-        featured: p.featured,
-        sortOrder: p.sort_order,
-        stockQuantity: stock.data.items.find(item => item.productId === p.id)?.onHand ?? '',
-        stockBaseline: stock.data.items.find(item => item.productId === p.id) ?? null,
-        quantityPricingMode: p.quantity_threshold_minimum === null ? 'bundles' : 'threshold',
-        quantityThresholdMinimum: p.quantity_threshold_minimum ?? 3,
-        quantityThresholdPrice: p.quantity_threshold_unit_price_cents === null ? '' : (Number(p.quantity_threshold_unit_price_cents) / 100).toString(),
-        quantityPrices: product.data.quantityPrices.map((rule) => ({
-          id: rule.id,
-          quantity: rule.quantity,
-          totalPrice: (Number(rule.total_price_cents) / 100).toString(),
-        })),
-        groups: product.data.groups.map((g) => ({
-          id: g.id,
-          name: g.name,
-          required: g.required,
-          minSelect: g.min_select,
-          maxSelect: g.max_select,
-          sortOrder: g.sort_order,
-          active: g.active,
-          options: product
-            .data!.options.filter((o) => o.option_group_id === g.id)
-            .map((o) => ({
-              id: o.id,
-              name: o.name,
-              price: (Number(o.price_delta_cents) / 100).toString(),
-              sortOrder: o.sort_order,
-              active: o.active,
-            })),
-        })),
-      })
+      const initial = readDraft(product.data, stock.data, timeZone)
+      setDraft(initial)
+      setBaseline(initial)
     }
-  }, [categories.data, draft, isNew, product.data, scope.selected, stock.data, productId])
-  const originalGroupIds = useMemo(() => new Set(product.data?.groups.map((g) => g.id) ?? []), [product.data])
-  const originalOptionIds = useMemo(() => new Set(product.data?.options.map((o) => o.id) ?? []), [product.data])
+  }, [categories.data, draft, isNew, product.data, scope.selected, stock.data, timeZone, productId, actorId])
+  const originalGroupIds = useMemo(() => new Set(baseline?.groups.map(g => g.id) ?? []), [baseline])
+  const originalOptionIds = useMemo(() => new Set(baseline?.groups.flatMap(g => g.options.map(o => o.id)) ?? []), [baseline])
   const imagePreview = useMemo(() => imageFile ? { src: URL.createObjectURL(imageFile) } : responsiveAssetUrls(draft?.imagePath ?? null), [draft?.imagePath, imageFile])
   useEffect(
     () => () => {
@@ -330,9 +342,9 @@ export function ProductEditorPage() {
     [imagePreview],
   )
   if (!validId) return <Navigate to="/admin/catalogo/productos" replace />
-  if (!pendingSave && (categories.isLoading || stock.isLoading || (!isNew && product.isLoading))) return <LoadingScreen />
-  if (!pendingSave && (categories.error || product.error)) return <ErrorPanel>{categories.error?.message ?? product.error?.message}</ErrorPanel>
-  if (!pendingSave && stock.error) return <ErrorPanel>{stock.error.message}<button type="button" className="button-secondary mt-3" onClick={() => void stock.refetch()}>Reintentar carga</button></ErrorPanel>
+  if (!pendingSave && (restaurant.isLoading || categories.isLoading || stock.isLoading || (!isNew && product.isLoading))) return <LoadingScreen />
+  if (!draft && !pendingSave && (restaurant.error || categories.error || product.error)) return <ErrorPanel>{restaurant.error?.message ?? categories.error?.message ?? product.error?.message}</ErrorPanel>
+  if (!draft && !pendingSave && stock.error) return <ErrorPanel>{stock.error.message}<button type="button" className="button-secondary mt-3" onClick={() => void stock.refetch()}>Reintentar carga</button></ErrorPanel>
   if (!pendingSave && !categories.data?.length)
     return (
       <ErrorPanel title="Primero creá una categoría">
@@ -432,17 +444,35 @@ export function ProductEditorPage() {
       ),
     )
   }
-  async function save() {
-    if (!scope.selected || saveInFlight.current) return
+  async function save(checkOnly = false) {
+    if (!scope.selected || saveInFlight.current || conflict) return
     const restaurantId = scope.selected.id
     const currentDraft = pendingSave?.draft ?? draft!
     const maxCents = 1_000_000_000_000
     const base = parsePriceCents(currentDraft.basePrice) ?? Number.NaN
     const promo = currentDraft.promotionalPrice.trim() === '' ? null : parsePriceCents(currentDraft.promotionalPrice) ?? Number.NaN
-    const startsAt = promo !== null && currentDraft.promotionStartsAt ? new Date(currentDraft.promotionStartsAt) : null
-    const endsAt = promo !== null && currentDraft.promotionEndsAt ? new Date(currentDraft.promotionEndsAt) : null
+    function promotionInstant(value: string, original: string | null) {
+      if (promo === null || !value) return null
+      const zone = currentDraft.displayTimeZone ?? timeZone
+      if (!zone) throw new Error('Esperá a que cargue la zona horaria del comercio.')
+      if (original && localDateTime(original, zone) === value) return original
+      return dateTimeInZone(value, zone)
+    }
+    let startsAt: string | null = null
+    let endsAt: string | null = null
+    if (!pendingSave) {
+      try {
+        startsAt = promotionInstant(currentDraft.promotionStartsAt, currentDraft.originalPromotionStartsAt)
+        endsAt = promotionInstant(currentDraft.promotionEndsAt, currentDraft.originalPromotionEndsAt)
+      } catch (failure) {
+        showEditorError(failure instanceof Error ? failure.message : 'Revisá la vigencia.', { section: 'pricing' })
+        return
+      }
+    }
     const moneyIsValid = (value: number) => Number.isSafeInteger(value) && value >= 0 && value <= maxCents
     setSaving(true)
+    setChecking(checkOnly)
+    setStatusMessage('')
     showEditorError(null)
     let stockChange: ProductSaveAttempt['request']['p_stock'] = null
     if (!pendingSave) {
@@ -467,8 +497,8 @@ export function ProductEditorPage() {
       { invalid: !moneyIsValid(base), location: { section: 'basics', field: 'product-price' } },
       { invalid: promo !== null && (!moneyIsValid(promo) || promo > base), location: { section: 'pricing', field: 'product-promotion-price' } },
       { invalid: !Number.isInteger(currentDraft.sortOrder) || Math.abs(currentDraft.sortOrder) > 100000, location: { section: 'organization', field: 'product-order' } },
-      { invalid: startsAt !== null && Number.isNaN(startsAt.getTime()), location: { section: 'pricing', field: 'product-promotion-start' } },
-      { invalid: (endsAt !== null && Number.isNaN(endsAt.getTime())) || Boolean(startsAt && endsAt && endsAt <= startsAt), location: { section: 'pricing', field: 'product-promotion-end' } },
+      { invalid: startsAt !== null && !Number.isFinite(Date.parse(startsAt)), location: { section: 'pricing', field: 'product-promotion-start' } },
+      { invalid: (endsAt !== null && !Number.isFinite(Date.parse(endsAt))) || Boolean(startsAt && endsAt && Date.parse(endsAt) <= Date.parse(startsAt)), location: { section: 'pricing', field: 'product-promotion-end' } },
     ]
     const invalidEntry = validation.find(entry => entry.invalid)
     if (invalidEntry) {
@@ -511,7 +541,7 @@ export function ProductEditorPage() {
     const currentOptionIds = new Set(currentDraft.groups.flatMap((group) => group.options.map((option) => option.id)))
     const removedGroups = [...originalGroupIds].filter((id) => !currentGroupIds.has(id))
     const removedOptions = [...originalOptionIds].filter((id) => !currentOptionIds.has(id))
-    const previousPath = pendingSave?.previousImagePath ?? product.data?.product.image_path ?? null
+    const previousPath = pendingSave?.previousImagePath ?? baseline?.imagePath ?? null
     let nextPath = currentDraft.imagePath
     let uploadedPath: string | null = null
     let catalogSaved = false
@@ -536,20 +566,22 @@ export function ProductEditorPage() {
       }
       const attempt: ProductSaveAttempt = pendingSave ?? {
         draft: { ...currentDraft, imagePath: nextPath }, previousImagePath: previousPath,
+        actorId, ...(baseline ? { baseline } : {}),
         request: {
         p_restaurant_id: restaurantId,
         p_operation_id: crypto.randomUUID(),
         p_stock: stockChange,
         p_product: {
           id: currentDraft.id,
+          expectedRevision: currentDraft.editRevision,
           categoryId: currentDraft.categoryId,
           code: currentDraft.code.trim(),
           name: currentDraft.name.trim(),
           description: currentDraft.description.trim(),
           basePriceCents: base,
           promotionalPriceCents: promo,
-          promotionStartsAt: startsAt?.toISOString() ?? null,
-          promotionEndsAt: endsAt?.toISOString() ?? null,
+          promotionStartsAt: startsAt,
+          promotionEndsAt: endsAt,
           imagePath: nextPath,
           active: currentDraft.active,
           available: currentDraft.available,
@@ -582,10 +614,19 @@ export function ProductEditorPage() {
         persistProductSave(restaurantId, isNew ? undefined : productId, attempt)
         setPendingSave(attempt)
       }
-      const { data: saved, error: saveError } = await supabase.rpc('save_product_catalog_with_stock', attempt.request)
+      const request = checkOnly
+        ? supabase.rpc('get_product_save_result', { p_restaurant_id: restaurantId, p_operation_id: attempt.request.p_operation_id })
+        : supabase.rpc('save_product_catalog_with_stock', attempt.request)
+      const { data: saved, error: saveError } = await request.abortSignal(AbortSignal.timeout(30_000))
+      if (!alive.current) return
+      if (checkOnly && !saveError && saved === null) {
+        setStatusMessage('Todavía no figura un guardado confirmado. Podés volver a consultar o reintentar el mismo envío.')
+        return
+      }
       if (saveError) {
-        if (isDefinitiveCatalogError(saveError)) {
-          clearProductSave(restaurantId, isNew ? undefined : productId)
+        if (!checkOnly && isDefinitiveCatalogError(saveError)) {
+          if (['PRODUCT_VERSION_CONFLICT', 'PRODUCT_REVISION_REQUIRED'].includes(saveError.message)) setConflict(true)
+          clearProductSave(restaurantId, isNew ? undefined : productId, attempt.request.p_operation_id)
           setPendingSave(null)
           if (['INVENTORY_VERSION_CONFLICT', 'INSUFFICIENT_STOCK', 'INVENTORY_PAUSED', 'INVENTORY_CUTOVER'].includes(saveError.message)) {
             const refreshed = await stock.refetch()
@@ -595,42 +636,104 @@ export function ProductEditorPage() {
         showEditorError(catalogStockError(saveError))
         return
       }
+      const receipt = receiptSchema.safeParse(saved)
+      const legacy = legacyReceiptSchema.safeParse(saved)
+      const savedCode = receipt.success && receipt.data.id === currentDraft.id && receipt.data.operationId === attempt.request.p_operation_id ? receipt.data.code
+        : legacy.success && legacy.data.id === currentDraft.id && legacy.data.operationId === attempt.request.p_operation_id ? legacy.data.code : null
+      if (!savedCode) {
+        showEditorError('El servidor no devolvió la confirmación del producto. Consultá el resultado antes de volver a enviarlo.')
+        return
+      }
       catalogSaved = true
-      clearProductSave(restaurantId, isNew ? undefined : productId)
+      confirmed.current = true
+      clearProductSave(restaurantId, isNew ? undefined : productId, attempt.request.p_operation_id)
       setPendingSave(null)
       if (isNew) clearProductAttempt(restaurantId)
-      setDraft(value => value ? { ...value, stockQuantity: '' } : value)
-      const savedCode = z.object({ code: z.string() }).safeParse(saved)
-      if (savedCode.success) setDraft((value) => value ? { ...value, code: savedCode.data.code } : value)
       await invalidateCatalogQueries(client, restaurantId)
-      if (previousPath && previousPath !== nextPath) {
-        const cleaned = await cleanupAsset(previousPath)
-        if (!cleaned) {
-          setDraft((value) => (value ? { ...value, imagePath: nextPath } : value))
-          setImageFile(null)
-          showEditorError('El producto quedó guardado, pero no se pudo retirar la imagen anterior. Reintentá la limpieza desde esta pantalla.')
-          return
-        }
-      }
-      if (isNew) clearProductAttempt(restaurantId)
-      navigate('/admin/catalogo/productos', { state: { savedCode: savedCode.success ? savedCode.data.code : currentDraft.code } })
+      let cleanupPending = false
+      if (previousPath && previousPath !== nextPath) cleanupPending = !await cleanupAsset(previousPath).catch(() => false)
+      if (alive.current) navigate('/admin/catalogo/productos', { state: {
+        restaurantId, savedCode, savedBasePriceCents: receipt.success ? receipt.data.prices.basePriceCents : null, cleanupPending,
+      } })
     } catch (failure) {
       showEditorError(catalogSaved ? 'El producto y su stock quedaron guardados, pero no se pudo completar la actualización de la pantalla.' : catalogStockError(failure))
     } finally {
       saveInFlight.current = false
       setSaving(false)
+      setChecking(false)
+    }
+  }
+  async function reviewConflict() {
+    if (!draft || !timeZone || saveInFlight.current) return
+    saveInFlight.current = true
+    setSaving(true)
+    try {
+      const [freshProduct, freshStock] = await Promise.all([product.refetch(), stock.refetch()])
+      if (freshProduct.error || !freshProduct.data || freshStock.error || !freshStock.data) throw new Error()
+      const current = readDraft(freshProduct.data, freshStock.data, timeZone)
+      const merged = { ...current }
+      const labels = {
+        name: 'Nombre', code: 'Código', description: 'Descripción', categoryId: 'Categoría', imagePath: 'Foto',
+        basePrice: 'Precio base', promotionalPrice: 'Precio promocional', promotionStartsAt: 'Inicio de la oferta', promotionEndsAt: 'Fin de la oferta',
+        stockQuantity: 'Stock', quantityPricingMode: 'Modalidad por cantidad', quantityThresholdMinimum: 'Cantidad mínima',
+        quantityThresholdPrice: 'Precio desde el mínimo', quantityPrices: 'Precios por cantidad', groups: 'Grupos y adicionales',
+        active: 'Visible', available: 'Disponible', featured: 'Destacado', sortOrder: 'Orden',
+      } as const
+      function describe(key: keyof typeof labels, value: ProductDraft) {
+        if (key === 'groups') return value.groups.map(g => g.name + ' (' + g.options.map(o => o.name + ': ' + o.price).join(', ') + ')').join(' · ') || 'Sin adicionales'
+        if (key === 'quantityPrices') return value.quantityPrices.map(rule => rule.quantity + ' por ' + rule.totalPrice).join(' · ') || 'Sin combos'
+        if (key === 'categoryId') return categories.data?.find(category => category.id === value.categoryId)?.name ?? value.categoryId
+        if (key === 'imagePath') return value.imagePath ? 'Con foto' : 'Sin foto'
+        const entry = value[key]
+        return typeof entry === 'boolean' ? (entry ? 'Sí' : 'No') : String(entry || (entry === 0 ? '0' : 'Sin valor'))
+      }
+      const overlaps: typeof reviewFields = []
+      function restoreEdit<K extends keyof typeof labels>(key: K) {
+        const oldValue = baseline && JSON.stringify(baseline[key])
+        const newValue = JSON.stringify(current[key])
+        const ourValue = JSON.stringify(draft![key])
+        if (ourValue === newValue || ourValue === oldValue) return
+        if (baseline && newValue === oldValue) merged[key] = draft![key]
+        else overlaps.push({ label: labels[key], ours: describe(key, draft!), theirs: describe(key, current) })
+      }
+      for (const key of Object.keys(labels) as Array<keyof typeof labels>) restoreEdit(key)
+      setBaseline(current)
+      setDraft(merged)
+      setReviewFields(overlaps)
+      setConflict(false)
+      showEditorError(null)
+      setStatusMessage('Versión vigente cargada. Revisá los valores antes de guardar.')
+    } catch {
+      showEditorError('No pudimos leer la versión vigente. Tu edición sigue en pantalla. Volvé a consultar.')
+    } finally {
+      setSaving(false)
+      saveInFlight.current = false
     }
   }
   async function archive() {
     if (!scope.selected || !window.confirm('¿Ocultar este producto? El historial de pedidos no se elimina.')) return
     setError(null)
-    const { error: archiveError } = await supabase.from('products').update({ deleted_at: new Date().toISOString(), active: false }).eq('id', draft!.id).eq('restaurant_id', scope.selected.id)
-    if (archiveError) {
-      setError('No se pudo dar de baja el producto.')
-      return
+    if (saveInFlight.current || draft?.editRevision == null) return
+    saveInFlight.current = true
+    setSaving(true)
+    try {
+      const { data, error: archiveError } = await supabase.from('products').update({ deleted_at: new Date().toISOString(), active: false })
+        .eq('id', draft.id).eq('restaurant_id', scope.selected.id).eq('edit_revision', draft.editRevision).is('deleted_at', null).select('id').maybeSingle()
+      if (archiveError) throw archiveError
+      if (data?.id !== draft.id) {
+        setConflict(true)
+        setError('El producto cambió o ya fue dado de baja. Revisá la versión vigente.')
+        return
+      }
+      confirmed.current = true
+      await invalidateCatalogQueries(client, scope.selected.id)
+      if (alive.current) navigate('/admin/catalogo/productos')
+    } catch {
+      setError('No se pudo confirmar la baja. Consultá el listado antes de volver a intentar.')
+    } finally {
+      saveInFlight.current = false
+      setSaving(false)
     }
-    await invalidateCatalogQueries(client, scope.selected.id)
-    navigate('/admin/catalogo/productos')
   }
   function invalidField(id: string, hint?: string) {
     const invalid = errorLocation?.field === id
@@ -639,6 +742,7 @@ export function ProductEditorPage() {
   }
   return (
     <>
+      {blocker.state === 'blocked' && !saving ? <AdminConfirmDialog title="¿Salir de la edición?" description={pendingSave ? 'Podés volver a este producto para consultar el guardado pendiente.' : 'Vas a perder los cambios que todavía no guardaste.'} confirmLabel="Salir" onCancel={blocker.reset} onConfirm={blocker.proceed} /> : null}
       <PageHeader
         eyebrow="Catálogo"
         title={isNew ? 'Nuevo producto' : 'Editar producto'}
@@ -654,7 +758,10 @@ export function ProductEditorPage() {
           onSelect={setSection}
           {...(errorLocation ? { invalidSections: new Set([errorLocation.section]) } : {})}
         />
-        {pendingSave ? <p className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900" role="status">Hay un guardado pendiente de confirmación. Reintentá el mismo envío antes de cambiar los datos.</p> : null}
+        {pendingSave ? <p className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900" role="status">Hay un guardado pendiente de confirmación. Consultá si quedó registrado antes de volver a enviarlo. <button className="button-secondary ml-2" disabled={saving} type="button" onClick={() => void save(true)}>Consultar resultado</button></p> : null}
+        {statusMessage ? <p className="text-sm" role="status">{statusMessage}</p> : null}
+        {conflict ? <button type="button" className="button-secondary justify-self-start" disabled={saving} onClick={() => void reviewConflict()}>Revisar versión vigente</button> : null}
+        {reviewFields.length ? <div className="form-card text-sm"><p>Estos campos cambiaron en ambas ediciones. Dejamos el valor vigente. Si querés cambiarlo, volvé a ingresarlo antes de guardar.</p><ul className="mt-2 list-disc pl-5">{reviewFields.map(field => <li key={field.label}><strong>{field.label}</strong> · Vigente: {field.theirs} · Tu edición: {field.ours}</li>)}</ul></div> : null}
         {error ? <p id="product-editor-error" className="form-error" role="alert" ref={errorMessage} tabIndex={-1}>{error}</p> : null}
         <fieldset disabled={saving || Boolean(pendingSave)} className="catalog-editor-fields">
           <div id="product-section-basics" hidden={section !== 'basics'} className="catalog-editor-basics">
@@ -674,7 +781,7 @@ export function ProductEditorPage() {
                 </label>
                 <label className="field">
                   <span>Precio base</span>
-                  <input id="product-price" {...invalidField('product-price')} type="number" min="0" step="0.01" value={draft.basePrice} onChange={event => patch('basePrice', event.target.value)} />
+                  <input id="product-price" {...invalidField('product-price')} type="text" inputMode="decimal" value={draft.basePrice} onChange={event => patch('basePrice', event.target.value)} />
                 </label>
                 <label className="field sm:col-span-2">
                   <span>Descripción</span>
@@ -748,16 +855,17 @@ export function ProductEditorPage() {
                 {draft.promotionalPrice !== '' || draft.promotionStartsAt || draft.promotionEndsAt ? <button type="button" className="button-secondary" onClick={removePromotion}><Trash2 className="h-4 w-4" />Quitar promoción</button> : null}
               </div>
               <div className="grid gap-4 sm:grid-cols-3">
-                <label className="field"><span>Precio promocional</span><input id="product-promotion-price" {...invalidField('product-promotion-price')} type="number" min="0" step="0.01" value={draft.promotionalPrice} onChange={e => patch('promotionalPrice', e.target.value)} placeholder="Sin promoción" /></label>
+                <label className="field"><span>Precio promocional</span><input id="product-promotion-price" {...invalidField('product-promotion-price')} type="text" inputMode="decimal" value={draft.promotionalPrice} onChange={e => patch('promotionalPrice', e.target.value)} placeholder="Sin promoción" /></label>
                 <label className="field"><span>Promoción desde</span><input id="product-promotion-start" {...invalidField('product-promotion-start')} type="datetime-local" value={draft.promotionStartsAt} onChange={e => patch('promotionStartsAt', e.target.value)} /></label>
                 <label className="field"><span>Promoción hasta</span><input id="product-promotion-end" {...invalidField('product-promotion-end')} type="datetime-local" value={draft.promotionEndsAt} onChange={e => patch('promotionEndsAt', e.target.value)} /></label>
               </div>
+              <p className="text-xs text-stone-600">La vigencia usa la hora del comercio ({draft.displayTimeZone ?? timeZone}). La oferta empieza a la hora indicada y deja de aplicarse al llegar la hora de fin.</p>
               {draft.promotionalPrice.trim() !== '' && parsePriceCents(draft.promotionalPrice) === 0 ? <p className="text-sm text-amber-800" role="status">Con un precio promocional de 0, el producto se ofrece sin cargo. Para usar el precio base, quitá la promoción.</p> : null}
               <div className="border-t border-stone-100 pt-5">
           <label className="field mb-5"><span>Modalidad por cantidad</span><select id="product-quantity-mode" {...invalidField('product-quantity-mode')} value={draft.quantityPricingMode} onChange={event => patch('quantityPricingMode', event.target.value as 'bundles' | 'threshold')}><option value="bundles">Combos por precio total</option><option value="threshold">Precio unitario desde una cantidad mínima</option></select></label>
           {draft.quantityPricingMode === 'threshold' ? <div className="space-y-4">
             <p className="text-sm text-stone-500">Al alcanzar el mínimo, este precio se aplica a todas las unidades de la misma configuración. Al bajar del mínimo, vuelve el precio regular vigente. Se conserva cualquier oferta vigente que sea más barata.</p>
-            <div className="grid gap-4 sm:grid-cols-2"><label className="field"><span>Cantidad mínima</span><input type="number" min="2" max="100" value={draft.quantityThresholdMinimum} onChange={event => patch('quantityThresholdMinimum', Number(event.target.value))} /></label><label className="field"><span>Precio unitario desde el mínimo</span><input type="number" min="0" step="0.01" value={draft.quantityThresholdPrice} onChange={event => patch('quantityThresholdPrice', event.target.value)} /></label></div>
+            <div className="grid gap-4 sm:grid-cols-2"><label className="field"><span>Cantidad mínima</span><input type="number" min="2" max="100" value={draft.quantityThresholdMinimum} onChange={event => patch('quantityThresholdMinimum', Number(event.target.value))} /></label><label className="field"><span>Precio unitario desde el mínimo</span><input type="text" inputMode="decimal" value={draft.quantityThresholdPrice} onChange={event => patch('quantityThresholdPrice', event.target.value)} /></label></div>
             <p className="text-xs text-stone-500">Los combos guardados se conservan y volverán a aplicarse si elegís esa modalidad.</p>
           </div> : <>
           <div className="flex flex-wrap items-start justify-between gap-3">
@@ -795,9 +903,8 @@ export function ProductEditorPage() {
                     <span>Precio total</span>
                     <input
                       aria-label={`Precio total para ${rule.quantity} unidades`}
-                      type="number"
-                      min="0"
-                      step="0.01"
+                      type="text"
+                      inputMode="decimal"
                       value={rule.totalPrice}
                       onChange={(event) =>
                         patchQuantityPrice(rule.id, {
@@ -900,8 +1007,8 @@ export function ProductEditorPage() {
                       <label className="field">
                         <span>Adicional</span>
                         <input
-                          type="number"
-                          step="0.01"
+                          type="text"
+                          inputMode="decimal"
                           value={option.price}
                           onChange={(e) =>
                             patchOption(group.id, option.id, {
@@ -944,7 +1051,8 @@ export function ProductEditorPage() {
         </fieldset>
         <div className="catalog-editor-actions">
           {!isNew ? <button className="button-quiet text-stone-500" disabled={saving || Boolean(pendingSave)} onClick={() => void archive()}><Trash2 className="h-4 w-4" />Dar de baja</button> : <span />}
-          <button className="button-primary" disabled={saving} onClick={() => void save()}><Save className="h-4 w-4" />{saving ? 'Guardando…' : pendingSave ? 'Reintentar guardado' : 'Guardar producto'}</button>
+          {dirty && !pendingSave && !saving ? <span className="text-sm text-stone-600">Cambios sin guardar</span> : null}
+          <button className="button-primary" disabled={saving || conflict} onClick={() => void save()}><Save className="h-4 w-4" />{checking ? 'Consultando…' : saving ? 'Guardando…' : pendingSave ? 'Reintentar guardado' : 'Guardar producto'}</button>
         </div>
       </div>
     </>

@@ -1,6 +1,10 @@
 import { z } from 'zod'
 
 const money = z.union([z.number().int(), z.string().regex(/^\d+$/)]).transform(Number)
+// Postgres returns bigint totals as decimal text. Keep larger confirmed totals exact for display.
+export const confirmedOrderTotal = z.union([z.number().int().nonnegative().safe(), z.string().regex(/^\d{1,19}$/)])
+  .transform(value => Number.isSafeInteger(Number(value)) ? Number(value) : value)
+
 const nullableMoney = z
   .union([money, z.null()])
   .transform((value) => (value === null ? null : Number(value)))
@@ -233,7 +237,7 @@ export const generatedOrderSchema = z.object({
     actionId: z.string().uuid(),
     displayNumber: z.string(),
     status: z.enum(['generated', 'whatsapp_opened', 'accepted', 'completed', 'cancelled', 'expired']),
-    totalCents: money,
+    totalCents: confirmedOrderTotal,
     currencyCode: z.string().length(3),
     createdAt: z.string(),
     sellerName: z.string().optional(),
@@ -252,7 +256,7 @@ export const generatedOrderSchema = z.object({
   clientEventExpiresAt: z.string().optional(),
   recoveryToken: z.string().min(22).max(256).regex(/^[A-Za-z0-9_-]+$/).optional(),
   recoveryExpiresAt: z.string().datetime({ offset: true }).optional(),
-  estimatedTotalCents: z.number().int().nonnegative().safe().optional(),
+  estimatedTotalCents: confirmedOrderTotal.optional(),
   idempotentReplay: z.boolean().optional().default(false),
 })
 

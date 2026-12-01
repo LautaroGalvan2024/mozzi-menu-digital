@@ -193,6 +193,8 @@ const importCode = z.string().max(80).refine(
 const importRowRef = z.string().min(1).max(80).refine((value) => !containsControls(value));
 
 const importProductSchema = z.object({
+  expectedProduct: z.object({ id: uuid, revision: z.number().int().nonnegative().safe() }).strict()
+    .nullable().optional(),
   rowRef: importRowRef.optional(),
   id: uuid.optional(),
   code: importCode,
@@ -236,7 +238,7 @@ const importProductSchema = z.object({
 ).refine(
   (value) =>
     !value.promotionStartsAt || !value.promotionEndsAt ||
-    value.promotionStartsAt < value.promotionEndsAt,
+    Date.parse(value.promotionStartsAt) < Date.parse(value.promotionEndsAt),
   { path: ["promotionEndsAt"], message: "El fin de promoción debe ser posterior al inicio." },
 ).refine(
   (value) =>
@@ -269,6 +271,7 @@ const importGroupSchema = z.object({
 });
 
 const importOptionSchema = z.object({
+  preserveExistingPrice: z.literal(true).optional(),
   groupCode: singleLine(80),
   optionCode: singleLine(80),
   name: singleLine(120),
