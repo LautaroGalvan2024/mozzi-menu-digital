@@ -2080,6 +2080,16 @@ export type Database = {
         }
         Returns: Json
       }
+      search_admin_products: {
+        Args: { p_restaurant_id: string; p_search: string }
+        Returns: Database["public"]["Tables"]["products"]["Row"][]
+        SetofOptions: {
+          from: "*"
+          to: "products"
+          isOneToOne: false
+          isSetofReturn: true
+        }
+      }
       list_catalog_products: {
         Args: {
           p_restaurant_id: string

@@ -43,7 +43,12 @@ async function fixture(page: Page) {
     else if (request.method() === 'POST' && path === '/rest/v1/rpc/get_stage_one_features') body = disabledStageOneFeatures
     else if (path === '/rest/v1/restaurants') body = restaurant
     else if (['/rest/v1/orders', '/rest/v1/categories', '/rest/v1/product_families'].includes(path)) body = []
-    else if (path === '/rest/v1/products') {
+    else if (path === '/rest/v1/rpc/search_admin_products') {
+      expect(url.searchParams.get('p_restaurant_id')).toBe(restaurantId)
+      expect(url.searchParams.get('p_search')).toBe('Producto 0')
+      body = rows.slice(0, 1)
+      total = 1
+    } else if (path === '/rest/v1/products') {
       expect(url.searchParams.get('restaurant_id')).toBe(`eq.${restaurantId}`)
       expect(url.searchParams.get('deleted_at')).toBe('is.null')
       if (url.searchParams.get('limit') === '500') {
@@ -52,8 +57,8 @@ async function fixture(page: Page) {
         exportPages.push(after)
         body = rows.filter(row => row.id > after).slice(0, 25)
       } else {
-        body = url.searchParams.has('or') ? rows.slice(0, 1) : rows.slice(0, 50)
-        total = url.searchParams.has('or') ? 1 : rows.length
+        body = rows.slice(0, 50)
+        total = rows.length
       }
     } else { unexpected.push(`${request.method()} ${path}`); body = [] }
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body), headers: total === undefined ? {} : { 'content-range': `0-${Math.min(total, 50) - 1}/${total}`, 'access-control-expose-headers': 'content-range' } })

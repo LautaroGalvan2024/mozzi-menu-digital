@@ -25,6 +25,7 @@ import './catalog-admin.css'
 const schema=z.object({id:z.string().uuid(),name:z.string(),code:z.string(),description:z.string(),base_price_cents:z.union([z.number(),z.string()]),promotional_price_cents:z.union([z.number(),z.string()]).nullable(),promotion_starts_at:z.string().nullable(),promotion_ends_at:z.string().nullable(),image_path:z.string().nullable(),active:z.boolean(),available:z.boolean(),featured:z.boolean(),sort_order:z.number().int(),category_id:z.string().uuid(),categories:z.object({name:z.string()}).nullable()})
 type ToggleField='available'|'active'|'featured'
 const PAGE_SIZE=50
+const productFields = 'id,name,code,description,base_price_cents,promotional_price_cents,promotion_starts_at,promotion_ends_at,image_path,active,available,featured,sort_order,category_id,categories(name)'
 
 export function ProductsPage(){
   const location = useLocation()
@@ -33,16 +34,19 @@ export function ProductsPage(){
   const debouncedSearch=useDebouncedValue(search,300)
   const [orderEditor, setOrderEditor] = useState<string | null>(null)
   const [orderSaved, setOrderSaved] = useState<string | null>(null)
-  const normalizedSearch=safeProductSearch(debouncedSearch)
+  const normalizedSearch=safeProductSearch(debouncedSearch.normalize('NFC'))
   useEffect(()=>setPage(0),[normalizedSearch,scope.selected?.id])
   const query=useQuery<{ rows: z.infer<typeof schema>[]; count: number }>({
     queryKey:[...queryKeys.products(scope.selected?.id),page,normalizedSearch],
     enabled:Boolean(scope.selected),
     placeholderData: (previous, previousQuery) => previousQuery?.queryKey[1] === scope.selected?.id ? previous : undefined,
     queryFn:async({signal})=>{
-      let request=supabase.from('products').select('id,name,code,description,base_price_cents,promotional_price_cents,promotion_starts_at,promotion_ends_at,image_path,active,available,featured,sort_order,category_id,categories(name)',{count:'exact'}).eq('restaurant_id',scope.selected?.id??'').is('deleted_at',null).order('sort_order').order('id').range(page*PAGE_SIZE,page*PAGE_SIZE+PAGE_SIZE-1).abortSignal(signal)
-      if(normalizedSearch)request=request.or(`name.ilike.%${normalizedSearch}%,code.ilike.%${normalizedSearch}%,description.ilike.%${normalizedSearch}%`)
-      const{data,error,count}=await request
+      const restaurantId = scope.selected!.id
+      const request = normalizedSearch
+        ? supabase.rpc('search_admin_products', { p_restaurant_id: restaurantId, p_search: normalizedSearch }, { get: true, count: 'exact' }).select(productFields)
+        : supabase.from('products').select(productFields, { count: 'exact' }).eq('restaurant_id', restaurantId).is('deleted_at', null)
+      const { data, error, count } = await request.order('sort_order').order('id')
+        .range(page * PAGE_SIZE, (page + 1) * PAGE_SIZE - 1).abortSignal(signal)
       if(error)throw new Error('No se pudieron cargar los productos.')
       const rows=z.array(schema).parse(data)
       return{rows,count:count??rows.length}

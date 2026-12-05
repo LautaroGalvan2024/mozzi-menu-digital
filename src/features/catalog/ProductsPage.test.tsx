@@ -1,13 +1,13 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, cleanup, render, screen, within } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ProductsPage } from './ProductsPage'
 
-const mocks = vi.hoisted(() => ({ from: vi.fn() }))
+const mocks = vi.hoisted(() => ({ from: vi.fn(), rpc: vi.fn() }))
 
-vi.mock('../../lib/supabase/client', () => ({ supabase: { from: mocks.from } }))
+vi.mock('../../lib/supabase/client', () => ({ supabase: mocks }))
 vi.mock('../restaurants/RestaurantScope', () => ({
   useRestaurantScope: () => ({ selected: { id: '10000000-0000-4000-8000-000000000001' } }),
 }))
@@ -67,5 +67,32 @@ describe('products command bar', () => {
     expect(controls.getByRole('button', { name: 'Descargar imágenes' })).toBeInTheDocument()
     expect(view.container.querySelector('.catalog-command-bar')).toBeInTheDocument()
     expect(view.container.querySelector('.catalog-data-region')).toBeInTheDocument()
+  })
+
+  it.each(['pure de tomates', 'pure\u0301 de tomates', 'PURÉ DE TOMATES'])('sends %s to the paginated product search', async term => {
+    const user = userEvent.setup()
+    const row = {
+      id: '30000000-0000-4000-8000-000000000001', category_id: '20000000-0000-4000-8000-000000000001',
+      name: 'Puré de tomates', code: 'T-1', description: '', base_price_cents: 10000, promotional_price_cents: null,
+      promotion_starts_at: null, promotion_ends_at: null, image_path: null, active: true, available: true,
+      featured: false, sort_order: 1, categories: { name: 'Almacén' },
+    }
+    const request = {
+      select: vi.fn().mockReturnThis(), order: vi.fn().mockReturnThis(), range: vi.fn().mockReturnThis(),
+      abortSignal: vi.fn().mockResolvedValue({ data: [row], error: null, count: 51 }),
+    }
+    mocks.rpc.mockClear().mockReturnValue(request)
+
+    renderPage()
+    const input = await screen.findByRole('textbox', { name: 'Buscar productos' })
+    await user.click(input)
+    await user.paste(term)
+    await waitFor(() => expect(mocks.rpc).toHaveBeenCalledWith('search_admin_products', {
+      p_restaurant_id: '10000000-0000-4000-8000-000000000001', p_search: term.normalize('NFC'),
+    }, { get: true, count: 'exact' }))
+    expect(await screen.findByRole('heading', { name: 'Puré de tomates' })).toBeInTheDocument()
+    expect(screen.getByText('51 productos')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Siguiente' }))
+    await waitFor(() => expect(request.range).toHaveBeenCalledWith(50, 99))
   })
 })

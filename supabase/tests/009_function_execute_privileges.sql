@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(268);
+select plan(271);
 
 with expected(signature, access) as (
   values
@@ -34,6 +34,7 @@ with expected(signature, access) as (
     ('public.get_public_catalog_group(text,text,uuid)', 'public-service'),
     ('public.get_public_products_by_ids(text,text,uuid[])', 'public-service'),
     ('public.list_catalog_products(uuid,text,uuid,boolean,integer,uuid,integer)', 'authenticated'),
+    ('public.search_admin_products(uuid,text)', 'authenticated'),
     ('public.get_inventory_overview(uuid)', 'authenticated'),
     ('public.get_inventory_items(uuid,uuid,integer,text)', 'authenticated'),
     ('public.save_product_family(uuid,jsonb,jsonb)', 'authenticated'),
@@ -122,7 +123,7 @@ select is(
     join pg_namespace n on n.oid = p.pronamespace
     where n.nspname = 'public'
   ),
-  88::bigint,
+  89::bigint,
   'the public function inventory contains only the reviewed allowlist'
 );
 
