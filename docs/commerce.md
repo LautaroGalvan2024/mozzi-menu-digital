@@ -4,6 +4,12 @@ Desde **Catálogo → Productos → Ordenar ofertas**, cada comercio puede elegi
 
 El menú conserva `/r/:slug`; la tienda usa `/t/:slug`. **Tienda online** en el panel permite marcar **Publicar mi tienda online**, elegir WhatsApp, Mercado Pago o ambos y guardar. Debajo aparecen el link y el QR. Se puede publicar con WhatsApp sin conectar Mercado Pago y recibir pedidos las 24 horas o respetar los horarios. Configuración conserva los controles anteriores de publicación. Productos, precios, inventario, marca y entrega local se comparten. Carritos, intentos y recuperación se separan por canal; las claves anteriores del menú conservan compatibilidad.
 
+## Cantidades y armado de pedidos de la tienda
+
+- En la ficha y, si el producto ya está en el carrito, en el catálogo, escribí directamente la cantidad o usá los botones. Se conserva el rango de 1 a 100 unidades por línea y la tienda sigue mostrando el cálculo de precios por cantidad.
+- En el detalle de un pedido de la tienda que ya fue tomado, **Preparar pedido** muestra una lista para tildar productos preparados, marcar faltantes o imprimir. Las marcas se conservan en esa pestaña y no se comparten entre equipos. Funciona con o sin control de stock, y no toma, cancela, entrega ni cobra el pedido.
+- En **Pedidos → Reservas para revisar**, se listan pedidos de la tienda aceptados hace al menos 48 horas que todavía tienen stock reservado. La vista no se limita al rango habitual de creación. No muestra pedidos sin reserva y no libera stock por su cuenta.
+
 ## Fichas y variantes
 
 En Productos, las fichas agrupan SKU existentes o nuevos por atributos como modelo y color. Cada SKU conserva su UUID, código, precio, imagen y saldo. Las fichas no tienen stock propio. Los extras gastronómicos siguen separados de las variantes.

@@ -426,3 +426,23 @@ test('store online checkout confirms server total and ignores forged provider su
   await page.screenshot({ path: testInfo.outputPath('store-payment-approved-mobile.png'), fullPage: true })
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
 })
+
+test('edita cantidades desde ficha y tarjeta sin requerir control de stock', async ({ page }) => {
+  const menu = structuredClone(catalog)
+  const simple = { ...product(simpleId, 'Único', 500000), name: 'Cargador', family: null, variantAttributes: {} }
+  ;(menu.categories[0]!.products as Array<Record<string, unknown>>).push(simple)
+  await routePublicCatalog(page, menu, 'casa-movil', 'store')
+  await page.setViewportSize({ width: 390, height: 800 })
+  await page.goto('/t/casa-movil')
+  await page.getByRole('link', { name: 'Ver Cargador' }).click()
+  const detailQuantity = page.getByRole('textbox', { name: 'Cantidad de Cargador' })
+  await detailQuantity.fill('24')
+  await expect(page.getByRole('button', { name: /Agregar al carrito/ })).toContainText(/120\.000/)
+  await page.getByRole('button', { name: /Agregar al carrito/ }).click()
+  await page.getByRole('link', { name: 'Volver a productos' }).click()
+  const cardQuantity = page.getByRole('textbox', { name: 'Cantidad de Cargador' })
+  await expect(cardQuantity).toHaveValue('24')
+  await cardQuantity.fill('36')
+  await cardQuantity.press('Enter')
+  await expect(page.getByRole('link', { name: /Ver carrito, 36 productos/ })).toBeVisible()
+})

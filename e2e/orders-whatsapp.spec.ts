@@ -120,6 +120,27 @@ async function adminFixture(page: Page, options: { inventoryCounting?: boolean; 
 test.describe('admin WhatsApp contact', () => {
   test.skip(Boolean(process.env.E2E_BASE_URL) || process.env.E2E_LIVE === '1', 'This suite uses only the isolated e2e.invalid mock environment.')
 
+  test('mobile preparation is printable without the rest of the order detail', async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 800 })
+    const claims: string[] = []
+    const unexpected = await adminFixture(page, { claims })
+    await page.goto(`/admin/pedidos/${paidOrder.id}`)
+    await page.getByRole('button', { name: 'Aceptar para preparar' }).click()
+    await page.getByRole('button', { name: 'Preparar pedido' }).click()
+    await page.getByRole('button', { name: 'Faltante' }).click()
+    await expect(page.getByText('0 de 1 líneas preparadas · 1 con faltantes')).toBeVisible()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+    await page.emulateMedia({ media: 'print' })
+    const print = page.locator('.order-prep-print')
+    await expect(print).toBeVisible()
+    await expect(print).toContainText('Preparación del pedido CM-0001')
+    await expect(print).toContainText('Modelo: iPhone 15')
+    await expect(print).toContainText('Faltante')
+    await expect(page.getByText('Lucía Fernández', { exact: true })).toBeHidden()
+    expect(claims).toEqual([paidOrder.action_id])
+    expect(unexpected).toEqual([])
+  })
+
   test('order filters survive list, detail and return while a change resets pagination', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 })
     const unexpected = await adminFixture(page)

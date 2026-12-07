@@ -8,6 +8,20 @@ import {
 import type { AdminOrderRow } from './orderSchemas'
 import { z } from 'zod'
 
+const HOURS_PER_DAY = 24
+export const RESERVATION_REVIEW_HOURS = 48
+const HOUR_MS = 60 * 60 * 1000
+
+export function reservationReviewCutoff(now: Date) {
+  return new Date(now.getTime() - RESERVATION_REVIEW_HOURS * HOUR_MS).toISOString()
+}
+
+export function reservationAgeInDays(acceptedAt: string | null, now: Date) {
+  if (!acceptedAt) return null
+  const elapsed = now.getTime() - Date.parse(acceptedAt)
+  return Number.isFinite(elapsed) && elapsed >= 0 ? Math.floor(elapsed / (HOURS_PER_DAY * HOUR_MS)) : null
+}
+
 export type OrderDatePreset = 'today' | 'yesterday' | 'week' | 'last15' | 'month'
 
 export const orderDatePresetLabels: ReadonlyArray<{ value: OrderDatePreset; label: string }> = [
@@ -26,6 +40,7 @@ export type OrderListFilters = {
   to: string
   page: number
   seller?: string
+  reservationsForReview?: true
 }
 
 const orderStatuses = new Set<AdminOrderRow['status']>([
@@ -87,6 +102,8 @@ export function parseOrderListFilters(params: URLSearchParams, today: string): {
   const sellerValue = params.get('seller')
   const seller = sellerValue && (sellerValue === 'direct' || z.uuid().safeParse(sellerValue).success) ? sellerValue : ''
 
+  const reservationsForReview = params.get('reservas') === 'revisar'
+
   const canonical = new URLSearchParams()
   if (search) canonical.set('q', search)
   if (status) canonical.set('status', status)
@@ -95,6 +112,7 @@ export function parseOrderListFilters(params: URLSearchParams, today: string): {
   canonical.set('from', from)
   canonical.set('to', to)
   if (page > 0) canonical.set('page', String(page + 1))
+  if (reservationsForReview) canonical.set('reservas', 'revisar')
 
-  return { filters: { search, status, fulfillment, from, to, page, ...(seller ? { seller } : {}) }, canonical }
+  return { filters: { search, status, fulfillment, from, to, page, ...(seller ? { seller } : {}), ...(reservationsForReview ? { reservationsForReview: true } : {}) }, canonical }
 }

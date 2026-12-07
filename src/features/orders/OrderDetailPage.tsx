@@ -15,6 +15,7 @@ import { formatDeliveryDate } from '../delivery/delivery-schedule'
 import { StatusPill } from './OrderStatus'
 import { OrderWhatsAppAction } from './OrderWhatsAppAction'
 import { OrderAcceptAction } from './OrderAcceptAction'
+import { OrderPreparation } from './OrderPreparation'
 import { acceptanceOrder, invalidateOrderQueries, useOrderUpdates } from './orderAcceptance'
 import { clearReverseAttempt, inventoryDetailSchema, inventoryOrderError, inventoryOutcomeLabel, isReversed, loadReverseAttempt, saveReverseAttempt, type ReverseAttempt } from './inventoryOrder'
 
@@ -273,6 +274,7 @@ export function OrderDetailPage() {
         </details>
       </aside>
       <div className="order-detail-primary">
+        {order.channel === 'store' && order.status === 'accepted' ? <OrderPreparation key={order.id} restaurantId={order.restaurant_id} orderId={order.id} orderNumber={order.display_number} items={items} options={options} /> : null}
         <section className="form-card">
           <h2 className="form-card-title">Productos</h2>
           <div className="mt-3 divide-y divide-stone-200">

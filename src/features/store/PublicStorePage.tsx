@@ -16,6 +16,7 @@ import { fetchPublicCatalogGroup } from '../public-menu/api'
 import { usePublicStoreCatalog } from '../public-menu/usePublicCatalog'
 import { readPaymentRecovery } from './payment-recovery'
 import { StoreCategoryFilters } from './StoreCategoryFilters'
+import { StoreQuantityInput } from './StoreQuantityInput'
 import { productBenefit, purchasablePrice, StoreProductConfigurator, StoreProductMedia, StoreServerTimeContext, useStoreServerTime } from './StoreProductConfigurator'
 import './public-store.css'
 
@@ -60,7 +61,7 @@ function ProductCard({ group, section, restaurant, acceptsOrders, detailState, o
     <div className="store-card-content">
       <Link className="store-card-title-link" to={path} state={productDetailState} onClick={onOpen}><h3>{group.family?.name ?? product.name}</h3></Link>
       <div className="store-card-price-row"><p className="store-card-price">{group.family ? <span>{section === 'offers' ? 'Oferta' : 'Desde'}</span> : null}{money(price)}</p>{benefit ? <p className={`store-card-benefit is-${benefit.kind}`}><strong>{benefit.label}</strong><span>{benefit.detail}</span></p> : null}</div>
-      <div className="store-card-action">{line ? <div className="store-card-quantity" aria-label={`Cantidad de ${product.name}`}><button type="button" aria-label={`Quitar uno de ${product.name}`} onClick={() => line.quantity === 1 ? cart.removeLine(line.key) : cart.updateQuantity(line.key, line.quantity - 1)}><Minus aria-hidden /></button><span aria-live="polite">{line.quantity}</span><button type="button" aria-label={`Agregar otro ${product.name}`} onClick={() => cart.updateQuantity(line.key, Math.min(100, line.quantity + 1))}><Plus aria-hidden /></button></div> : <button type="button" className="store-card-add" disabled={!purchasable || !acceptsOrders} onClick={() => simple ? onAdd(directLine(product, group.family?.imagePath ?? null, now), product.name) : configure()}>{purchasable ? simple ? 'Agregar' : 'Elegir opciones' : 'Agotado'}{purchasable ? <Plus aria-hidden /> : null}</button>}</div>
+      <div className="store-card-action">{line ? <div className="store-card-quantity" aria-label={`Cantidad de ${product.name}`}><button type="button" aria-label={`Quitar uno de ${product.name}`} onClick={() => line.quantity === 1 ? cart.removeLine(line.key) : cart.updateQuantity(line.key, line.quantity - 1)}><Minus aria-hidden /></button><StoreQuantityInput label={`Cantidad de ${product.name}`} quantity={line.quantity} onQuantityChange={quantity => cart.updateQuantity(line.key, quantity)} /><button type="button" aria-label={`Agregar otro ${product.name}`} onClick={() => cart.updateQuantity(line.key, Math.min(100, line.quantity + 1))}><Plus aria-hidden /></button></div> : <button type="button" className="store-card-add" disabled={!purchasable || !acceptsOrders} onClick={() => simple ? onAdd(directLine(product, group.family?.imagePath ?? null, now), product.name) : configure()}>{purchasable ? simple ? 'Agregar' : 'Elegir opciones' : 'Agotado'}{purchasable ? <Plus aria-hidden /> : null}</button>}</div>
     </div>
   </article>
 }

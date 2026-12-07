@@ -166,7 +166,9 @@
 .store-card-quantity button { display: grid; width: 2.75rem; align-self: stretch; place-items: center; border-radius: .65rem; color: var(--store-ink); }
 .store-card-quantity button:hover { background: #f3f4f6; }
 .store-card-quantity svg { width: .88rem; height: .88rem; }
-.store-card-quantity span { font-size: .75rem; font-weight: 800; }
+.store-quantity-input { width: 2.4rem; min-width: 0; min-height: 2.25rem; border: 0; border-radius: .25rem; background: transparent; color: inherit; text-align: center; font-size: 1rem; font-weight: 800; }
+.store-quantity-input:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
+.store-quantity-input[aria-invalid="true"] { color: #991b1b; }
 .store-load-more { display: flex; justify-content: center; margin-top: 1.25rem; }
 .store-load-more button { min-width: 11rem; }
 
@@ -226,7 +228,7 @@
 .store-quantity button { display: grid; width: 2.7rem; align-self: stretch; place-items: center; }
 .store-quantity button:hover { background: #f3f4f6; }
 .store-quantity svg { width: .95rem; height: .95rem; }
-.store-quantity span { width: 1.7rem; text-align: center; font-size: .78rem; font-weight: 800; }
+.store-quantity .store-quantity-input { width: 2.5rem; }
 .store-add-primary { display: flex; min-width: 0; min-height: 3.25rem; flex: 1; align-items: center; justify-content: space-between; gap: .5rem; border-radius: .5rem; background: var(--store-ink); padding: .8rem 1rem; color: #fff; font-size: .8rem; font-weight: 600; transition: background .18s, transform .18s; }
 .store-add-primary strong { font-size: .8rem; font-weight: 700; white-space: nowrap; }
 .store-add-primary:disabled { background: #d1d5db; color: #6b7280; }
