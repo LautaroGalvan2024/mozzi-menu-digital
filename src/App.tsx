@@ -36,6 +36,7 @@ const ImportProductsPage = lazy(() => import('./features/catalog/ImportProductsP
 const DeliveryZonesPage = lazy(() => import('./features/delivery/DeliveryZonesPage').then((module) => ({ default: module.DeliveryZonesPage })))
 const PaymentMethodsPage = lazy(() => import('./features/payments/PaymentMethodsPage').then((module) => ({ default: module.PaymentMethodsPage })))
 const OrdersPage = lazy(() => import('./features/orders/OrdersPage').then((module) => ({ default: module.OrdersPage })))
+const ReportsPage = lazy(() => import('./features/reports/ReportsPage').then((module) => ({ default: module.ReportsPage })))
 const InventoryPage = lazy(() => import('./features/inventory/InventoryPage').then((module) => ({ default: module.InventoryPage })))
 const OrderDetailPage = lazy(() => import('./features/orders/OrderDetailPage').then((module) => ({ default: module.OrderDetailPage })))
 const ClaimOrderPage = lazy(() => import('./features/orders/ClaimOrderPage').then((module) => ({ default: module.ClaimOrderPage })))
@@ -114,6 +115,7 @@ const router = createBrowserRouter([
                 children: [
                   { index: true, element: route(<AdminDashboardPage />) },
                   { path: 'pedidos', element: route(<OrdersPage />) },
+                  { path: 'reportes', element: route(<ReportsPage />) },
                   { path: 'stock', element: route(<InventoryPage />) },
                   { path: 'pedidos/:orderId', element: route(<OrderDetailPage />) },
                   { path: 'seguridad', element: route(<SecurityPage />) },

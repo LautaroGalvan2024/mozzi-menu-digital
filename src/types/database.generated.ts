@@ -2051,6 +2051,14 @@ export type Database = {
         Returns: Json
       }
       get_order_by_action: { Args: { p_action_id: string }; Returns: Json }
+      get_delivery_report: {
+        Args: { p_from: string; p_restaurant_id: string; p_to: string }
+        Returns: Json
+      }
+      get_delivery_attention: {
+        Args: { p_group: string; p_offset: number; p_restaurant_id: string }
+        Returns: Json
+      }
       get_stage_one_features: { Args: { p_restaurant_id: string }; Returns: Json }
       get_order_metrics: {
         Args: { p_from: string; p_restaurant_id: string; p_to: string }
