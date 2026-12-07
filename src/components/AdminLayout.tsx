@@ -1,4 +1,4 @@
-import { BadgeDollarSign, BookOpen, CalendarClock, ChevronDown, ClipboardList, LayoutDashboard, LogOut, MapPinned, Menu, PackageOpen, Palette, Settings, ShieldCheck, ShoppingBag, Store, Upload, Users, X } from 'lucide-react'
+import { BadgeDollarSign, BookOpen, CalendarClock, ChartNoAxesColumnIncreasing, ChevronDown, ClipboardList, LayoutDashboard, LogOut, MapPinned, Menu, PackageOpen, Palette, Settings, ShieldCheck, ShoppingBag, Store, Upload, Users, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { NavLink, Navigate, Outlet, useLocation } from 'react-router'
 import { SUPER_ADMIN_HOME, superAdminEntryDestination } from '../features/auth/access-routing'
@@ -10,6 +10,7 @@ import { MozziBrand } from './MozziBrand'
 const mainLinks = [
   { to: '/admin', label: 'Inicio', icon: LayoutDashboard, end: true },
   { to: '/admin/pedidos', label: 'Pedidos', icon: ClipboardList },
+  { to: '/admin/reportes', label: 'Reportes', icon: ChartNoAxesColumnIncreasing },
   { to: '/admin/catalogo/productos', label: 'Productos', icon: PackageOpen, adminOnly: true },
   { to: '/admin/stock', label: 'Stock', icon: BookOpen },
   { to: '/admin/tienda', label: 'Tienda online', icon: ShoppingBag, adminOnly: true },
