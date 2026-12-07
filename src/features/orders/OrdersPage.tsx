@@ -25,7 +25,7 @@ import { OrderWhatsAppAction } from './OrderWhatsAppAction'
 import { OrderAcceptAction } from './OrderAcceptAction'
 import { acceptanceOrder, useOrderUpdates } from './orderAcceptance'
 import { orderCommercialReport } from './inventoryOrder'
-import { activeOrderDatePreset, orderDatePresetLabels, orderDatePresets, parseOrderListFilters } from './orderFilters'
+import { activeOrderDatePreset, orderDatePresetLabels, orderDatePresets, parseOrderListFilters, reservationAgeInDays, reservationReviewCutoff, RESERVATION_REVIEW_HOURS } from './orderFilters'
 import './order-workspace.css'
 
 const PAGE_SIZE = 25
@@ -62,7 +62,9 @@ export function OrdersPage() {
   )
   const search = parsed?.filters.search ?? ''
   const debouncedSearch = useDebouncedValue(search, 300)
-  const status = parsed?.filters.status ?? ''
+  const reservationsForReview = parsed?.filters.reservationsForReview === true
+  const reviewCutoff = reservationsForReview ? reservationReviewCutoff(referenceNow) : null
+  const status = reservationsForReview ? '' : parsed?.filters.status ?? ''
   const fulfillment = parsed?.filters.fulfillment ?? ''
   const seller = features.sellers ? parsed?.filters.seller ?? '' : ''
   const page = parsed?.filters.page ?? 0
@@ -79,7 +81,7 @@ export function OrdersPage() {
   }, [paramsText, parsed, setSearchParams])
 
   const datesReady = Boolean(scope.selected && restaurant.data && dates.from && dates.to)
-  const dateError = datesReady ? orderDateRangeError(dates.from, dates.to) : null
+  const dateError = datesReady && !reservationsForReview ? orderDateRangeError(dates.from, dates.to) : null
 
   function updateFilters(values: Record<string, string | null>, resetPage = true) {
     const next = new URLSearchParams(parsed?.canonical ?? searchParams)
@@ -103,25 +105,32 @@ export function OrdersPage() {
       fulfillment,
       seller,
       debouncedSearch,
-      dates.from,
-      dates.to,
+      reservationsForReview ? null : dates.from,
+      reservationsForReview ? null : dates.to,
+      reviewCutoff,
+      reservationsForReview,
     ],
     enabled: datesReady && !dateError && search === debouncedSearch,
-    placeholderData: (previous, previousQuery) => previousQuery?.queryKey[1] === scope.selected?.id ? keepPreviousData(previous) : undefined,
+    placeholderData: (previous, previousQuery) => previousQuery?.queryKey[1] === scope.selected?.id && previousQuery?.queryKey.at(-1) === reservationsForReview ? keepPreviousData(previous) : undefined,
     queryFn: async ({ signal }) => {
-      const range = dateRangeForLocalDates(
-        dates.from,
-        dates.to,
-        restaurant.data?.timezone ?? 'UTC',
-      )
-      let request = supabase
-        .from('orders')
-        .select('*', { count: 'exact' })
-        .eq('restaurant_id', scope.selected?.id ?? '')
-        .gte('created_at', range.from)
-        .lt('created_at', range.to)
-        .order('created_at', { ascending: false })
-        .order('id', { ascending: false })
+      const orders = supabase.from('orders')
+      const selection = reviewCutoff
+        // A tracked order can contain only untracked products. Require a controlled line.
+        ? orders.select('*, order_inventory_lines!inner(stock_tracked)', { count: 'exact' })
+        : orders.select('*', { count: 'exact' })
+      let request = selection.eq('restaurant_id', scope.selected?.id ?? '')
+      if (reviewCutoff) {
+        request = request.eq('channel', 'store').eq('status', 'accepted')
+          .eq('inventory_tracked', true).eq('inventory_outcome', 'none')
+          .eq('order_inventory_lines.stock_tracked', true)
+          .lte('accepted_at', reviewCutoff)
+          .order('accepted_at', { ascending: true })
+      } else {
+        const range = dateRangeForLocalDates(dates.from, dates.to, restaurant.data?.timezone ?? 'UTC')
+        request = request.gte('created_at', range.from).lt('created_at', range.to)
+          .order('created_at', { ascending: false })
+      }
+      request = request.order('id', { ascending: false })
         .range(page * PAGE_SIZE, page * PAGE_SIZE + PAGE_SIZE - 1)
       if (status) request = request.eq('status', status)
       if (fulfillment) request = request.eq('fulfillment_type', fulfillment)
@@ -210,14 +219,20 @@ export function OrdersPage() {
   const detailState = { ordersReturnTo: returnTo }
   const displayDate = (date: string) => date.split('-').reverse().join('/')
   const dateLabel = dates.from === dates.to ? displayDate(dates.from) : `${displayDate(dates.from)} — ${displayDate(dates.to)}`
-  const hasActiveFilters = Boolean(search || status || fulfillment || seller || activePreset !== 'today')
+  const hasActiveFilters = Boolean(reservationsForReview || search || status || fulfillment || seller || activePreset !== 'today')
+
+  function reservationAgeLabel(row: AdminOrderRow) {
+    if (!reservationsForReview) return null
+    const days = reservationAgeInDays(row.accepted_at, referenceNow)
+    return days === null ? null : `${days} días desde la aceptación`
+  }
 
   return (
     <AdminDataWorkspace className="orders-workspace">
       <PageHeader
         title="Pedidos"
         description="Consultá, aceptá y coordiná tus pedidos."
-        actions={<button
+        actions={reservationsForReview ? undefined : <button
           className="button-secondary orders-export"
           title="El CSV conserva los importes originales y separa los vigentes para no sumar dos veces un reemplazo."
           disabled={!rows.length || exporting || query.isFetching || search !== debouncedSearch || Boolean(dateError)}
@@ -242,7 +257,7 @@ export function OrdersPage() {
             />
           </span>
         </label>
-        <label className="field min-w-0">
+        {!reservationsForReview ? <label className="field min-w-0">
           <span>Estado</span>
           <select
             value={status}
@@ -255,7 +270,7 @@ export function OrdersPage() {
               </option>
             ))}
           </select>
-        </label>
+        </label> : null}
         <label className="field min-w-0">
           <span>Modalidad</span>
           <select
@@ -276,7 +291,20 @@ export function OrdersPage() {
           </select>
         </label> : null}
         </div>
-        <div className="order-filter-dates">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            className="button-secondary aria-pressed:border-amber-700 aria-pressed:bg-amber-50"
+            aria-pressed={reservationsForReview}
+            onClick={() => updateFilters({ reservas: reservationsForReview ? null : 'revisar' })}
+          >
+            Reservas para revisar
+          </button>
+          {reservationsForReview ? <p className="text-sm text-stone-600">
+            Pedidos de la tienda con stock reservado y al menos {RESERVATION_REVIEW_HOURS} horas desde la aceptación. Incluye todas las fechas de creación.
+          </p> : null}
+        </div>
+        {!reservationsForReview ? <div className="order-filter-dates">
           <div className="order-date-presets" role="group" aria-label="Período del pedido">
             {orderDatePresetLabels.map((preset) => (
               <button
@@ -323,7 +351,7 @@ export function OrdersPage() {
         </label>
           </div>
         </details>
-        </div>
+        </div> : null}
       </FilterBar>
       {search !== debouncedSearch ? <p className="mb-3 text-xs text-stone-500" role="status">Buscando…</p> : query.isFetching ? <p className="mb-3 text-xs text-stone-500" role="status">Actualizando pedidos…</p> : null}
       <AdminDataRegion aria-label="Resultados de pedidos">
@@ -331,8 +359,8 @@ export function OrdersPage() {
         <InlineFeedback tone="error" className="mb-5">{dateError}</InlineFeedback>
       ) : rows.length === 0 ? (
         <EmptyState
-          title={hasActiveFilters ? 'No hay pedidos para estos filtros' : 'Todavía no hay pedidos de hoy'}
-          description={hasActiveFilters ? 'Probá otro período o cambiá los filtros.' : 'Los pedidos nuevos aparecerán automáticamente.'}
+          title={reservationsForReview ? 'No hay reservas para revisar' : hasActiveFilters ? 'No hay pedidos para estos filtros' : 'Todavía no hay pedidos de hoy'}
+          description={reservationsForReview ? 'No encontramos pedidos de la tienda con stock reservado y esa antigüedad para la búsqueda actual.' : hasActiveFilters ? 'Probá otro período o cambiá los filtros.' : 'Los pedidos nuevos aparecerán automáticamente.'}
         />
       ) : (
         <>
@@ -355,7 +383,7 @@ export function OrdersPage() {
                   <tr key={row.id}>
                     <td className="order-row-id font-display font-bold text-stone-950"><span>{row.display_number}</span>{row.seller_name ? <small className="block break-words font-normal text-stone-500">{row.seller_name}</small> : null}</td>
                     <td><strong className="block text-stone-900">{row.customer_name}</strong><small className="text-stone-500">{row.customer_phone}</small></td>
-                    <td><AdminOrderStatus order={row} />{row.replaces_order_id?<small className="mt-1 block text-stone-500">Pedido de reemplazo</small>:null}</td>
+                    <td><AdminOrderStatus order={row} />{reservationAgeLabel(row) ? <small className="mt-1 block text-amber-800">{reservationAgeLabel(row)}</small> : null}{row.replaces_order_id?<small className="mt-1 block text-stone-500">Pedido de reemplazo</small>:null}</td>
                     <td className="text-stone-600">{row.fulfillment_type === 'delivery' ? 'Envío' : 'Retiro'}{row.estimated_delivery_date ? <small className="block">{formatDeliveryDate(row.estimated_delivery_date)} · estimada</small> : null}</td>
                     <td className="whitespace-nowrap text-right font-bold tabular-nums text-stone-950">{formatMoney(row.total_cents, row.currency_code)}</td>
                     <td className="text-stone-500"><time dateTime={row.created_at}>{new Date(row.created_at).toLocaleString('es-AR')}</time></td>
@@ -377,6 +405,7 @@ export function OrdersPage() {
                   <strong className="text-right tabular-nums text-stone-950">{formatMoney(row.total_cents, row.currency_code)}</strong>
                 </div>
                 <AdminOrderStatus order={row} />
+                {reservationAgeLabel(row) ? <p className="text-xs text-amber-800">{reservationAgeLabel(row)}</p> : null}
                 <div className="order-card-customer">
                   {row.replaces_order_id?<p className="mb-1 text-xs text-amber-800">Pedido de reemplazo · misma operación comercial</p>:null}
                   <p className="font-semibold text-stone-900">{row.customer_name}</p>

@@ -284,6 +284,40 @@ describe('operational order details', () => {
     expect(await screen.findByRole('status')).toHaveTextContent('Se conserva la reserva del pago')
   })
 
+  it.each([true, false])('prepares and prints an accepted store order without changing stock (tracked: %s)', async (tracked) => {
+    sessionStorage.clear()
+    const user = userEvent.setup()
+    const order = setupInventoryOrder('accepted', { variant_attributes_snapshot: { Tamaño: 'Grande' } })
+    Object.assign(order, { channel: 'store', inventory_tracked: tracked })
+    mocks.rpc.mockResolvedValue({ data: inventoryDetail, error: null })
+    const print = vi.spyOn(window, 'print').mockImplementation(() => {})
+    try {
+      const open = () => wrapper(`/admin/pedidos/${ORDER_ID}`, '/admin/pedidos/:orderId', <OrderDetailPage />)
+      const detail = open()
+      await user.click(await screen.findByRole('button', { name: 'Preparar pedido' }))
+      await user.click(screen.getByRole('button', { name: 'Preparado' }))
+      expect(screen.getByText('1 de 1 líneas preparadas · 0 con faltantes')).toBeVisible()
+      await user.click(screen.getByRole('button', { name: 'Faltante' }))
+      expect(screen.getByRole('button', { name: 'Preparado' })).toHaveAttribute('aria-pressed', 'false')
+      expect(screen.getByText('0 de 1 líneas preparadas · 1 con faltantes')).toBeVisible()
+      await user.click(screen.getByRole('button', { name: 'Imprimir lista' }))
+      expect(print).toHaveBeenCalledOnce()
+      const printList = document.body.querySelector('.order-prep-print')
+      expect(printList).toHaveTextContent('PED-0001')
+      expect(printList).toHaveTextContent('Tamaño: Grande')
+      expect(printList).toHaveTextContent('Faltante')
+      expect(printList).not.toHaveTextContent('Cliente Uno')
+      expect(mocks.rpc.mock.calls.map(([name]) => name)).toEqual(tracked ? ['get_order_by_action'] : [])
+      detail.unmount()
+      open()
+      await user.click(await screen.findByRole('button', { name: 'Preparar pedido' }))
+      expect(screen.getByRole('button', { name: 'Faltante' })).toHaveAttribute('aria-pressed', 'true')
+    } finally {
+      print.mockRestore()
+      sessionStorage.clear()
+    }
+  })
+
   it('requires physical receipt confirmation and sends one delivery on double click', async () => {
     const order = setupInventoryOrder('accepted')
     let finish: ((value: unknown) => void) | undefined

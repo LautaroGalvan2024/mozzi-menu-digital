@@ -1,0 +1,26 @@
+.order-prep svg { width: 1.1rem; height: 1.1rem; flex: none; }
+.order-prep-help { margin-top: .85rem; font-size: .875rem; }
+.order-prep-toolbar, .order-prep-line, .order-prep-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .65rem;
+}
+.order-prep-toolbar { margin: .8rem 0; font-size: .875rem; }
+.order-prep-list { margin: .75rem 0 0; padding: 0; list-style: none; }
+.order-prep-line { padding: .7rem 0; border-top: 1px solid #d6d3d1; }
+.order-prep-product { min-width: 0; overflow-wrap: anywhere; }
+.order-prep-product p { margin: .25rem 0 0; font-size: .82rem; }
+.order-prep-actions { justify-content: flex-start; }
+.order-prep-actions button { min-height: 2.75rem; }
+.order-prep-actions button[aria-pressed=true] { border-color: #047857; background: #ecfdf5; color: #065f46; }
+.order-prep-actions button:last-child[aria-pressed=true] { border-color: #b45309; background: #fffbeb; color: #92400e; }
+.order-prep-print { display: none; }
+@media print {
+  body:has(> .order-prep-print) > :not(.order-prep-print) { display: none !important; }
+  body > .order-prep-print { display: block; padding: .5rem; color: #000; background: #fff; }
+  .order-prep-print h1 { margin: 0; font-size: 16pt; font-weight: 700; }
+  .order-prep-print .order-prep-line { break-inside: avoid; }
+  .order-prep-print-status { white-space: nowrap; }
+}

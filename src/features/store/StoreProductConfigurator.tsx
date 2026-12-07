@@ -2,6 +2,7 @@ import { Check, Minus, Plus } from 'lucide-react'
 import { createContext, useContext, useEffect, useMemo, useState } from 'react'
 import { cartProductName, variantLabel } from '../../lib/catalog-presentation'
 import { StoreProductMedia } from './StoreProductMedia'
+import { StoreQuantityInput } from './StoreQuantityInput'
 export { StoreProductMedia } from './StoreProductMedia'
 import { currentProductPrice, formatMoney } from '../../lib/money'
 import { calculateQuantityPricing, effectiveQuantityPrices } from '../../lib/quantity-pricing'
@@ -200,7 +201,7 @@ export function StoreProductConfigurator({
       <div className="store-detail-purchase">
         <div className="store-quantity" aria-label="Cantidad">
           <button type="button" onClick={() => setQuantity(value => Math.max(1, value - 1))} aria-label="Restar uno"><Minus aria-hidden /></button>
-          <span aria-live="polite">{quantity}</span>
+          <StoreQuantityInput label={`Cantidad de ${selected.name}`} quantity={quantity} onQuantityChange={setQuantity} />
           <button type="button" onClick={() => setQuantity(value => Math.min(100, value + 1))} aria-label="Sumar uno"><Plus aria-hidden /></button>
         </div>
         <button type="button" className="store-add-primary" disabled={!selected.available || !acceptsOrders} onClick={add}><span>Agregar al carrito</span><strong>{money(pricing.totalCents)}</strong></button>

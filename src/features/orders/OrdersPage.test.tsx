@@ -44,14 +44,17 @@ vi.mock('../restaurants/useRestaurant', () => ({
 
 vi.mock('../restaurants/stage-one-features', () => ({ useStageOneFeatures: () => ({ features: { sellers: false, delivery_schedule: false } }) }))
 
-function emptyOrdersRequest(data: unknown[] = []) {
+function emptyOrdersRequest(data: unknown[] = [], calls?: Array<[string, ...unknown[]]>) {
   const request: Record<string, unknown> & PromiseLike<{ data: unknown[]; error: null; count: number }> = {
     then(resolve, reject) {
       return Promise.resolve({ data, error: null, count: data.length }).then(resolve, reject)
     },
   }
-  for (const method of ['select', 'eq', 'gte', 'lt', 'order', 'range', 'ilike', 'abortSignal']) {
-    request[method] = () => request
+  for (const method of ['select', 'eq', 'gte', 'lt', 'lte', 'order', 'range', 'ilike', 'abortSignal']) {
+    request[method] = (...args: unknown[]) => {
+      calls?.push([method, ...args])
+      return request
+    }
   }
   return request
 }
@@ -233,6 +236,53 @@ describe('order date range', () => {
     finish({ data: [order], error: null, count: 1 })
     await waitFor(() => expect(screen.queryByText('Actualizando pedidos…')).not.toBeInTheDocument())
     expect(search).toHaveFocus()
+  })
+
+  it('reviews only older store reservations before paging and ignores the saved creation dates', async () => {
+    const accepted = {
+      ...order, status: 'accepted', inventory_tracked: true,
+      accepted_at: new Date(Date.now() - 3 * 86_400_000).toISOString(), estimated_delivery_date: '2026-12-15',
+    }
+    const calls: Array<[string, ...unknown[]]> = []
+    const listUrl = '/admin/pedidos?status=completed&from=2026-10-01&to=2026-10-31'
+    renderOrders([order], listUrl)
+    await screen.findByRole('table')
+    mocks.from.mockReturnValue(emptyOrdersRequest([accepted], calls))
+    fireEvent.click(screen.getByRole('button', { name: 'Reservas para revisar' }))
+
+    const table = await screen.findByRole('table')
+    const card = screen.getByRole('article')
+    expect(screen.getByRole('button', { name: 'Reservas para revisar' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByTestId('current-location')).toHaveTextContent('reservas=revisar')
+    expect(screen.queryByLabelText('Estado')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Desde')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Exportar resultados' })).not.toBeInTheDocument()
+    for (const layout of [table, card]) {
+      expect(within(layout).getByText('3 días desde la aceptación')).toBeVisible()
+      expect(within(layout).getByText(/estimada/)).toBeVisible()
+    }
+    expect(calls).toContainEqual(['eq', 'channel', 'store'])
+    expect(calls).toContainEqual(['eq', 'status', 'accepted'])
+    expect(calls).toContainEqual(['eq', 'inventory_tracked', true])
+    expect(calls).toContainEqual(['eq', 'inventory_outcome', 'none'])
+    expect(calls).toContainEqual(['select', '*, order_inventory_lines!inner(stock_tracked)', { count: 'exact' }])
+    expect(calls).toContainEqual(['eq', 'order_inventory_lines.stock_tracked', true])
+    expect(calls).toContainEqual(['lte', 'accepted_at', expect.any(String)])
+    expect(calls).toContainEqual(['order', 'accepted_at', { ascending: true }])
+    expect(calls).toContainEqual(['range', 0, 24])
+    expect(calls.some(([, column]) => column === 'created_at')).toBe(false)
+    expect(mocks.rpc).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reservas para revisar' }))
+    expect(await screen.findByLabelText('Estado')).toHaveValue('completed')
+    expect(screen.getByLabelText('Desde')).toHaveValue('2026-10-01')
+    expect(screen.getByLabelText('Hasta')).toHaveValue('2026-10-31')
+  })
+
+  it('shows a neutral empty state when there are no actual older stock reservations', async () => {
+    renderOrders([], '/admin/pedidos?reservas=revisar')
+    expect(await screen.findByText('No hay reservas para revisar')).toBeVisible()
+    expect(mocks.rpc).not.toHaveBeenCalled()
   })
 
   it('validates an inverted local-date range', () => {

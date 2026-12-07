@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { activeOrderDatePreset, orderDatePresets, parseOrderListFilters } from './orderFilters'
+import { activeOrderDatePreset, orderDatePresets, parseOrderListFilters, reservationAgeInDays, reservationReviewCutoff } from './orderFilters'
 
 describe('order date presets', () => {
   const now = new Date('2026-11-08T15:00:00Z')
@@ -39,6 +39,25 @@ describe('order date presets', () => {
     expect(orderDatePresets(instant, 'Asia/Tokyo').today).toEqual({
       from: '2026-01-01', to: '2026-01-01',
     })
+  })
+})
+
+describe('reservation review', () => {
+  it('ages reservations by elapsed hours, not local calendar dates', () => {
+    const now = new Date('2026-12-08T01:30:00Z')
+    expect(reservationReviewCutoff(now)).toBe('2026-12-06T01:30:00.000Z')
+    expect(reservationAgeInDays('2026-12-06T01:30:00Z', now)).toBe(2)
+    expect(reservationAgeInDays('2026-12-06T01:30:01Z', now)).toBe(1)
+    expect(reservationAgeInDays('2026-12-08T01:30:01Z', now)).toBeNull()
+    expect(reservationAgeInDays(null, now)).toBeNull()
+  })
+
+  it('preserves the review mode and the regular filters for return navigation', () => {
+    const result = parseOrderListFilters(new URLSearchParams('reservas=revisar&status=completed'), '2026-12-08')
+    expect(result.filters.reservationsForReview).toBe(true)
+    expect(result.filters.status).toBe('completed')
+    expect(result.canonical.toString()).toBe('status=completed&from=2026-12-08&to=2026-12-08&reservas=revisar')
+    expect(parseOrderListFilters(new URLSearchParams('reservas=otro'), '2026-12-08').canonical.has('reservas')).toBe(false)
   })
 })
 
