@@ -3,7 +3,7 @@
    its square and be clipped, even with object-fit: contain. */
 .store-product-media {
   position: absolute;
-  inset: 9%;
+  inset: 5%;
   display: block;
   min-width: 0;
   min-height: 0;
@@ -30,7 +30,7 @@
   cursor: zoom-in;
 }
 
-.store-product-media-trigger .store-product-media { inset: 8%; }
+.store-product-media-trigger .store-product-media { inset: 5%; }
 
 .store-image-placeholder.store-product-media-fallback {
   position: absolute;
