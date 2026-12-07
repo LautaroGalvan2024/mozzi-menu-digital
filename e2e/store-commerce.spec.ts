@@ -446,3 +446,41 @@ test('edita cantidades desde ficha y tarjeta sin requerir control de stock', asy
   await cardQuantity.press('Enter')
   await expect(page.getByRole('link', { name: /Ver carrito, 36 productos/ })).toBeVisible()
 })
+
+for (const scenario of [{ width: 360, brand: '#184C39', withCover: false }, { width: 390, brand: '#4338CA', withCover: true }]) {
+  test(`store refinement preserves brand and checkout steps at ${scenario.width}px`, async ({ page }) => {
+    const menu = structuredClone(catalog)
+    menu.restaurant.primaryColor = scenario.brand
+    if (scenario.withCover) {
+      const cover = 'restaurants/test/cover/prueba.webp'
+      Object.assign(menu.restaurant, { coverPath: cover })
+      await page.route('**/storage/v1/object/public/restaurant-assets/**', route => route.fulfill({
+        contentType: 'image/svg+xml',
+        body: '<svg xmlns="http://www.w3.org/2000/svg" width="672" height="400"><rect width="672" height="400" fill="#c4cde0"/></svg>',
+      }))
+    }
+    await routePublicCatalog(page, menu, 'casa-movil', 'store')
+    await page.setViewportSize({ width: scenario.width, height: 844 })
+    await page.goto('/t/casa-movil')
+    const title = page.getByRole('heading', { level: 1 })
+    await expect(title).toHaveCSS('font-weight', '750')
+    const hero = page.locator(scenario.withCover ? '.store-hero.has-cover' : '.store-hero.has-brand-fallback')
+    await expect(hero).toBeVisible()
+    await expect(page.getByRole('link', { name: 'Explorar productos' })).toBeVisible()
+    await expect(page.locator('.public-store')).toHaveCSS('--brand', scenario.brand)
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    await page.getByRole('textbox', { name: 'Buscar productos' }).fill('Funda')
+    await page.getByRole('link', { name: 'Ver Funda de silicona' }).click()
+    await page.getByRole('button', { name: 'Rojo' }).click()
+    const qty = page.getByRole('textbox', { name: /Cantidad de Funda Rojo/ })
+    await qty.fill('24')
+    await expect(page.getByRole('button', { name: /Agregar al carrito/ })).toContainText(/252\.000/)
+    await page.getByRole('button', { name: /Agregar al carrito/ }).click()
+    await page.getByRole('link', { name: /Ver carrito · 24/ }).click()
+    await page.getByRole('link', { name: 'Continuar' }).click()
+    await expect(page.getByLabel('Nombre y apellido')).toBeVisible()
+    await expect(page.getByRole('radio', { name: /Pedir por WhatsApp/ })).toBeChecked()
+    await expect(page.getByRole('button', { name: 'Generar pedido' })).toBeVisible()
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  })
+}
