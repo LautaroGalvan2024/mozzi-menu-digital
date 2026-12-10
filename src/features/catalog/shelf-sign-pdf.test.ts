@@ -1,7 +1,13 @@
 import { decodePDFRawStream, PageSizes, PDFArray, PDFDocument, PDFRawStream } from 'pdf-lib'
-import { describe, expect, it } from 'vitest'
-import { createShelfSignsPdf } from './shelf-sign-pdf'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { loadPdfImage } from '../../lib/pdf'
+import { createShelfSignsPdf, type ShelfSignDensity } from './shelf-sign-pdf'
 import type { ShelfSignProduct } from './shelf-sign-pricing'
+
+vi.mock(import('../../lib/pdf'), async original => ({
+  ...await original(),
+  loadPdfImage: vi.fn(),
+}))
 
 const merchant = { tradeName: 'Mayorista Las Colonias', logoPath: null, currencyCode: 'ARS', locale: 'es-AR' }
 
@@ -27,29 +33,26 @@ function readBlob(blob: Blob) {
   })
 }
 
-function encoded(value: string) {
-  return Buffer.from(value, 'latin1').toString('hex').toUpperCase()
-}
-
 function readFrames(content: string) {
-  // pdf-lib draws each rectangle from the local origin after a translation.
-  const rectangle = /(\[(?:3 3)?\]) 0 d\n1 0 0 1 ([\d.]+) ([\d.]+) cm\n(?:1 0 0 1 0 0 cm\n){2}0 0 m\n0 ([\d.]+) l\n([\d.]+) [\d.]+ l/g
+  // A stroked rectangle starts with a translation and four local edges.
+  const rectangle = /(\[(?:\d+(?: \d+)*)?\]) 0 d\n1 0 0 1 ([\d.]+) ([\d.]+) cm\n(?:1 0 0 1 0 0 cm\n){2}0 0 m\n0 ([\d.]+) l\n([\d.]+) [\d.]+ l\n[\d.]+ 0 l\nh\n(?:S|B)\n/g
   return Array.from(content.matchAll(rectangle), ([, dash, x, y, height, width]) => ({
-    guide: dash === '[3 3]',
-    bounds: [Number(x), Number(y), Number(width), Number(height)],
+    guide: dash !== '[]',
+    x: Number(x),
+    y: Number(y),
+    width: Number(width),
+    height: Number(height),
   }))
 }
 
-function expectedFrames(count: number) {
-  // Geometry of the four-slot A4 template, in PDF points.
-  const slotPitch = 201.9725
-  return Array.from({ length: count }, (_, slot) => [
-    { guide: true, bounds: [24, expect.closeTo(629.9175 - slot * slotPitch, 7), 547.28, 187.9725] },
-    { guide: false, bounds: [
-      expect.closeTo(29.575868542, 7), expect.closeTo(635.493368542 - slot * slotPitch, 7),
-      expect.closeTo(536.128262917, 7), expect.closeTo(176.820762917, 7),
-    ] },
-  ]).flat()
+function readText(content: string) {
+  const block = /BT\n[\s\S]*?\/\S+ ([\d.]+) Tf\n[\s\S]*?1 0 0 1 ([\d.-]+) ([\d.-]+) Tm\n<([0-9a-f]+)> Tj[\s\S]*?\nET/gi
+  return Array.from(content.matchAll(block), ([, size, x, y, hex]) => ({
+    size: Number(size),
+    x: Number(x),
+    y: Number(y),
+    value: Buffer.from(hex ?? '', 'hex').toString('latin1'),
+  }))
 }
 
 async function readPdf(blob: Blob) {
@@ -62,53 +65,113 @@ async function readPdf(blob: Blob) {
       if (!(stream instanceof PDFRawStream)) throw new Error('Contenido de impresión inválido')
       return new TextDecoder().decode(decodePDFRawStream(stream).decode())
     }).join('\n')
-    return { size: [page.getWidth(), page.getHeight()], content, frames: readFrames(content) }
+    return {
+      size: [page.getWidth(), page.getHeight()],
+      frames: readFrames(content),
+      text: readText(content),
+      imageCount: Array.from(content.matchAll(/\/Image-\S+ Do\n/g)).length,
+    }
   })
 }
 
-describe('shelf sign PDF', () => {
-  it('prints two complete crop guides on the first A4 sheet and one on the last', async () => {
-    const blob = await createShelfSignsPdf([
-      product,
-      { ...product, id: 'flour', name: 'Harina de trigo 1 kg', quantityThreshold: null },
-      { ...product, id: 'oil-pack', quantityThreshold: null, quantityPrices: [{ quantity: 3, totalPriceCents: 999_000 }] },
-    ], merchant)
+type PrintedPage = Awaited<ReturnType<typeof readPdf>>[number]
+type TextOperation = PrintedPage['text'][number]
 
-    const pages = await readPdf(blob)
-    expect(pages.map(page => page.size)).toEqual([PageSizes.A4, PageSizes.A4])
-    expect(pages.map(page => page.frames)).toEqual([expectedFrames(2), expectedFrames(1)])
-    expect(pages[0]?.content).toContain(encoded('Desde 3 unidades'))
-    expect(pages[0]?.content).toContain(encoded('3.330,00'))
-    expect(pages[0]?.content).toContain(encoded('3.500,00'))
-    expect(pages[1]?.content).toContain(encoded('PRECIO TOTAL'))
+function signText(page: PrintedPage, slot: number) {
+  const frame = page.frames.filter(border => border.guide)[slot]
+  if (!frame) throw new Error('No hay cartel en la posición ' + (slot + 1) + '.')
+  return page.text.filter(({ x, y }) => (
+    x >= frame.x && x <= frame.x + frame.width && y >= frame.y && y <= frame.y + frame.height
+  ))
+}
+
+const mm = (value: number) => value * 72 / 25.4
+
+function expectedFrames(count: number) {
+  const width = mm(96.5)
+  const height = mm(86)
+  const inset = mm(1.4)
+  return Array.from({ length: count }, (_, slot) => {
+    const x = mm(slot % 2 ? 107.5 : 6)
+    const y = PageSizes.A4[1] - mm(15 + Math.floor(slot / 2) * 90.5) - height
+    return [
+      { guide: true, x: expect.closeTo(x, 3), y: expect.closeTo(y, 3), width: expect.closeTo(width, 3), height: expect.closeTo(height, 3) },
+      { guide: false, x: expect.closeTo(x + inset, 3), y: expect.closeTo(y + inset, 3), width: expect.closeTo(width - 2 * inset, 3), height: expect.closeTo(height - 2 * inset, 3) },
+    ]
+  }).flat()
+}
+
+function findText(text: TextOperation[], value: string) {
+  const operation = text.find(entry => entry.value === value)
+  if (!operation) throw new Error('Falta «' + value + '» en ' + text.map(entry => entry.value).join(' / '))
+  return operation
+}
+
+describe('shelf sign PDF', () => {
+  beforeEach(() => {
+    vi.mocked(loadPdfImage).mockReset().mockResolvedValue(null)
   })
 
   it.each([
     { capacity: 2, filled: [1] },
     { capacity: 2, filled: [2, 2, 1] },
-    { capacity: 3, filled: [2] },
     { capacity: 3, filled: [3, 2] },
-    { capacity: 4, filled: [3] },
-    { capacity: 4, filled: [4] },
     { capacity: 4, filled: [4, 1] },
-  ] as const)('keeps the four-slot frame bounds at capacity $capacity with $filled signs on each sheet',
+    { capacity: 6, filled: [6, 1] },
+  ] satisfies { capacity: ShelfSignDensity; filled: number[] }[])(
+    'keeps the 96.5 × 86 mm slots at capacity $capacity with $filled signs on each sheet',
     async ({ capacity, filled }) => {
-      const products = Array.from({ length: filled.reduce<number>((sum, count) => sum + count, 0) }, (_, index) => ({
-        ...product, id: String(index), name: `Producto número ${index + 1}`,
+      const products = Array.from({ length: filled.reduce((sum, count) => sum + count, 0) }, (_, index) => ({
+        ...product,
+        id: String(index),
+        name: 'Producto número ' + (index + 1),
       }))
       const pages = await readPdf(await createShelfSignsPdf(products, merchant, undefined, undefined, capacity))
 
       expect(pages.map(page => page.size)).toEqual(filled.map(() => PageSizes.A4))
       expect(pages.map(page => page.frames)).toEqual(filled.map(expectedFrames))
-      for (const [index, entry] of products.entries()) {
-        const name = encoded(entry.name)
-        expect(pages[Math.floor(index / capacity)]?.content).toContain(name)
-        expect(pages.map(page => page.content).join('').split(name)).toHaveLength(2)
-      }
+      filled.forEach((count, pageIndex) => {
+        const page = pages[pageIndex]!
+        for (let slot = 0; slot < count; slot++) {
+          const name = products[pageIndex * capacity + slot]!.name
+          expect(signText(page, slot).map(entry => entry.value)).toContain(name)
+          expect(pages.flatMap(sheet => sheet.text).filter(entry => entry.value === name)).toHaveLength(1)
+        }
+      })
     },
   )
 
-  it('preserves the same long title and dense promotional pricing at all capacities', async () => {
+  it('distinguishes normal, dated unit, threshold and exact pack prices', async () => {
+    const datedOffer = { promotionalPriceCents: 340_000, promotionStartsAt: '2000-01-01T00:00:00Z', promotionEndsAt: '2099-01-01T00:00:00Z' }
+    const [page] = await readPdf(await createShelfSignsPdf([
+      { ...product, id: 'regular', name: 'Harina 1 kg', quantityThreshold: null, promotionalPriceCents: 320_000, promotionEndsAt: '2000-01-01T00:00:00Z' },
+      { ...product, id: 'dated', name: 'Azúcar 1 kg', quantityThreshold: null, ...datedOffer },
+      product,
+      { ...product, id: 'threshold', name: 'Yerba 1 kg', quantityThreshold: { minimumQuantity: 7, unitPriceCents: 325_000 }, ...datedOffer },
+      { ...product, id: 'bundle', name: 'Puré de tomate', quantityThreshold: null, quantityPrices: [{ quantity: 4, totalPriceCents: 1_280_000 }] },
+    ], merchant, undefined, undefined, 6))
+    expect(page).toBeDefined()
+    const regular = signText(page!, 0)
+    const dated = signText(page!, 1)
+    const threshold = signText(page!, 2)
+    const overlapping = signText(page!, 3)
+    const pack = signText(page!, 4)
+
+    expect(regular.map(entry => entry.value)).toEqual(expect.arrayContaining(['PRECIO POR UNIDAD', '$ 3.500,00']))
+    expect(regular.map(entry => entry.value)).not.toContain('$ 3.200,00')
+    expect(dated.map(entry => entry.value)).toEqual(expect.arrayContaining(['OFERTA POR UNIDAD', '$ 3.400,00', '$ 3.500,00']))
+    expect(dated.some(entry => /unidades/i.test(entry.value))).toBe(false)
+    expect(threshold.map(entry => entry.value)).toEqual(expect.arrayContaining(['OFERTA POR UNIDAD', '$ 3.500,00']))
+    expect(findText(threshold, 'Desde 3 unidades').y).toBeLessThan(findText(threshold, '$ 3.330,00').y)
+    expect(overlapping.map(entry => entry.value)).toEqual(expect.arrayContaining(['$ 3.500,00', '$ 3.400,00', 'PROMO POR UNIDAD']))
+    expect(findText(overlapping, 'Desde 7 unidades').y).toBeLessThan(findText(overlapping, '$ 3.250,00').y)
+    expect(pack.map(entry => entry.value)).toEqual(expect.arrayContaining(['OFERTA POR COMBO', 'PRECIO POR UNIDAD']))
+    const packTotal = findText(pack, '$ 12.800,00')
+    expect(findText(pack, '4 unidades').y).toBeLessThan(packTotal.y)
+    expect(packTotal.size).toBeGreaterThan(findText(pack, '$ 3.500,00').size)
+  })
+
+  it('prints all 19 effective pack prices and the full long title at the same size', async () => {
     const packedProduct: ShelfSignProduct = {
       ...product,
       name: 'Café molido tostado con presentación especial para cafetería y surtido familiar 900 ml',
@@ -119,20 +182,49 @@ describe('shelf sign PDF', () => {
         return { quantity, totalPriceCents: quantity * (250_000 - index * 1000) }
       }),
     }
-    const [small, medium, full] = await Promise.all(([2, 3, 4] as const).map(async capacity => {
+    const [first, ...otherPages] = await Promise.all(([2, 3, 4, 6] as const).map(async capacity => {
       const [page] = await readPdf(await createShelfSignsPdf([packedProduct], merchant, undefined, undefined, capacity))
       return page
     }))
-    expect(small?.content).toBe(full?.content)
-    expect(medium?.content).toBe(full?.content)
+    expect(first).toBeDefined()
+    for (const page of otherPages) {
+      expect(page?.frames).toEqual(first?.frames)
+      expect(page?.text).toEqual(first?.text)
+    }
 
-    expect(full?.content).toContain(encoded('900 ml'))
-    expect(full?.content).toContain(encoded('3.500,00'))
-    expect(full?.content).toContain(encoded('3.400,00'))
-    expect(full?.content).toContain(encoded('2 unidades · PRECIO TOTAL'))
+    const text = signText(first!, 0)
+    const content = text.map(entry => entry.value).join(' ')
+    expect(content).toContain(packedProduct.name)
+    expect(content).toContain('$ 3.500,00')
+    expect(content).toContain('$ 3.400,00')
+    expect(content).toContain('OFERTA POR COMBO')
+    const hero = findText(text, '$ 5.000,00')
+    expect(findText(text, '2 unidades').y).toBeLessThan(hero.y)
     for (const { totalPriceCents } of packedProduct.quantityPrices) {
       const amount = new Intl.NumberFormat('es-AR', { minimumFractionDigits: 2 }).format(totalPriceCents / 100)
-      expect(full?.content).toContain(encoded(amount))
+      expect(content).toContain(amount)
     }
+  })
+
+  it('uses the merchant name if the logo is missing and skips missing or invalid photos', async () => {
+    const logoPath = 'logo.png'
+    const logoImage = Uint8Array.from(Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jK9sAAAAASUVORK5CYII=',
+      'base64',
+    )).buffer
+    vi.mocked(loadPdfImage).mockImplementation(async path => path === logoPath ? logoImage : new Uint8Array(1).buffer)
+
+    const [withLogo] = await readPdf(await createShelfSignsPdf([
+      product,
+      { ...product, id: 'photo-error', imagePath: 'photo.jpg' },
+    ], { ...merchant, logoPath }))
+    const [withoutLogo] = await readPdf(await createShelfSignsPdf([product], { ...merchant, logoPath: 'missing-logo.png' }))
+
+    expect(withLogo?.imageCount).toBe(2)
+    expect(withLogo?.text.map(entry => entry.value)).not.toContain(merchant.tradeName)
+    expect(withoutLogo?.imageCount).toBe(0)
+    expect(withoutLogo?.text.map(entry => entry.value)).toContain(merchant.tradeName)
+    const renderedText = [withLogo, withoutLogo].flatMap(page => page?.text.map(entry => entry.value) ?? []).join(' ')
+    expect(renderedText).not.toMatch(/sin foto/i)
   })
 })

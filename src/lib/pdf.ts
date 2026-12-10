@@ -44,31 +44,36 @@ export function wrapPdfText(value: string, font: PDFFont, size: number, width: n
 
 export async function loadPdfImage(
   path: string | null,
-  { maxDimension = 500, variant = 0, type = 'image/png', fallbackToOriginal = false, signal }: {
+  { maxDimension = 500, maxBytes = 1024 * 1024, variant = 0, type = 'image/png', fallbackToAvailable = false, signal }: {
     maxDimension?: number
+    maxBytes?: number
     variant?: number
     type?: 'image/png' | 'image/jpeg'
-    fallbackToOriginal?: boolean
+    fallbackToAvailable?: boolean
     signal?: AbortSignal | undefined
   } = {},
 ): Promise<ArrayBuffer | null> {
   if (!path || signal?.aborted) return null
-  const preferred = assetVariantPaths(path)[variant] ?? path
-  const image = await rasterizePdfImage(preferred, maxDimension, type, signal)
-  if (image || preferred === path || !fallbackToOriginal || signal?.aborted) return image
-  return rasterizePdfImage(path, maxDimension, type, signal)
+  const variants = assetVariantPaths(path)
+  const preferred = variants[variant] ?? path
+  const candidates = fallbackToAvailable ? new Set([preferred, path, ...variants]) : [preferred]
+  for (const candidate of candidates) {
+    if (signal?.aborted) break
+    const image = await rasterizePdfImage(candidate, maxDimension, maxBytes, type, signal)
+    if (image) return image
+  }
+  return null
 }
 
-async function rasterizePdfImage(path: string, maxDimension: number, type: string, signal?: AbortSignal) {
+async function rasterizePdfImage(path: string, maxDimension: number, maxBytes: number, type: string, signal?: AbortSignal) {
   const url = publicAssetUrl(path)
   if (!url) return null
   try {
     const timeout = AbortSignal.timeout(10_000)
     const response = await fetch(url, { signal: signal ? AbortSignal.any([signal, timeout]) : timeout, credentials: 'omit' })
-    const imageLimit = 1024 * 1024
-    if (!response.ok || Number(response.headers.get('content-length') ?? 0) > imageLimit) return null
+    if (!response.ok || Number(response.headers.get('content-length') ?? 0) > maxBytes) return null
     const blob = await response.blob()
-    if (blob.size > imageLimit) return null
+    if (blob.size > maxBytes) return null
     const bitmap = await createImageBitmap(blob)
     const canvas = document.createElement('canvas')
     try {
