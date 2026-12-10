@@ -643,7 +643,11 @@
 }
 
 .shelf-sign-dialog {
-  width: min(43rem, calc(100% - 24px));
+  width: min(66rem, calc(100% - 24px));
+}
+
+.shelf-sign-dialog-single {
+  width: min(38rem, calc(100% - 24px));
 }
 
 .shelf-sign-content, .shelf-sign-picker {
@@ -675,4 +679,59 @@
   max-height: min(38dvh, 20rem);
   overflow: auto;
   overscroll-behavior: contain;
+}
+
+.shelf-sign-workspace, .shelf-sign-output {
+  display: grid;
+  gap: .8rem;
+  min-width: 0;
+  align-content: start;
+}
+
+.shelf-sign-workspace:has(.shelf-sign-picker) {
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 1.1rem;
+}
+
+.shelf-sign-density {
+  max-width: 12rem;
+}
+
+.shelf-sign-output canvas {
+  width: auto;
+  max-width: 100%;
+  max-height: min(56dvh, 32rem);
+  object-fit: contain;
+}
+
+.shelf-sign-preview-placeholder {
+  display: grid;
+  gap: .35rem;
+  min-height: 10rem;
+  align-content: center;
+  justify-items: center;
+  padding: .8rem;
+  border: 1px solid var(--admin-border);
+  border-radius: .65rem;
+  background: #f7f8fa;
+  text-align: center;
+}
+
+.shelf-sign-preview-placeholder h3 {
+  font-weight: 650;
+}
+
+.shelf-sign-dialog .admin-confirm-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  flex-wrap: wrap;
+  background: var(--admin-surface);
+}
+
+@media (max-width: 760px) {
+  .shelf-sign-workspace:has(.shelf-sign-picker) {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
