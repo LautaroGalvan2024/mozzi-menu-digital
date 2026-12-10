@@ -58,6 +58,11 @@ const coffee = {
   promotional_price_cents: 180000, promotion_starts_at: dayFromNow(-1), promotion_ends_at: dayFromNow(1),
 }
 const tea = { ...product(16, 'TE-25', 'Té negro 25 saquitos', 100000), image_path: null }
+const donFrancisco = {
+  ...product(17, '7798079670059', 'Puré de Tomate Don Francisco Botella 950g', 152000),
+  image_path: 'restaurants/3f604164-5332-4c77-b9b3-6f35a5eddff8/products/088d92bb-2c23-44b8-9899-2886f043ff45/4fc6ff11-9b3f-46bf-bf02-3c436ad1aaa7-w177-177.webp',
+  quantity_threshold_minimum: 3, quantity_threshold_unit_price_cents: 144000,
+}
 const products = [oil, sugar, yerba, ...Array.from({ length: 60 }, (_, index) =>
   product(100 + index, `GEN-${index + 1}`, `Producto ${index + 1}`, 200000),
 )]
@@ -248,6 +253,22 @@ async function expectPreviewPage(dialog: Locator, current: number, total: number
   }, slotMm)).toEqual(slotMm.map((_, index) => index < signs))
 }
 
+async function expectPreviewPhoto(dialog: Locator, slot: number) {
+  const canvas = dialog.getByRole('img', { name: 'Vista previa A4, página 1 de 1', exact: true })
+  await expect.poll(() => canvas.evaluate((node, card) => {
+    if (!(node instanceof HTMLCanvasElement)) return false
+    // Sample only the photo area, away from the colored promotion panel.
+    const pixels = node.getContext('2d')?.getImageData(
+      Math.round((card.x + 5) / 210 * node.width), Math.round((card.top + 5) / 297 * node.height),
+      Math.round(31 / 210 * node.width), Math.round(37 / 297 * node.height),
+    ).data
+    if (!pixels) return false
+    const colored = pixels.reduce((count, red, offset) =>
+      count + Number(offset % 4 === 0 && pixels[offset + 3]! > 128 && red > pixels[offset + 2]! + 35), 0)
+    return colored > pixels.length / 400
+  }, slotMm[slot]!)).toBe(true)
+}
+
 test.describe('shelf sign PDFs', () => {
   test.skip(!productionSmoke && (Boolean(process.env.E2E_BASE_URL) || process.env.E2E_LIVE === '1'), 'The admin catalog is entirely mocked in this suite.')
 
@@ -344,16 +365,7 @@ test.describe('shelf sign PDFs', () => {
     }
     await expect(dialog.getByText('5 productos seleccionados · 1 hoja A4', { exact: true })).toBeVisible()
     await expectPreviewPage(dialog, 1, 1, 5)
-    const firstCard = slotMm[0]!
-    const hasColorPhoto = await dialog.getByRole('img', { name: 'Vista previa A4, página 1 de 1', exact: true }).evaluate((node, card) => {
-      if (!(node instanceof HTMLCanvasElement)) return false
-      const pixels = node.getContext('2d')?.getImageData(
-        Math.round((card.x + 5) / 210 * node.width), Math.round((card.top + 5) / 297 * node.height),
-        Math.round(31 / 210 * node.width), Math.round(37 / 297 * node.height),
-      ).data
-      return pixels?.some((red, offset) => offset % 4 === 0 && pixels[offset + 3]! > 128 && red > pixels[offset + 2]! + 35) ?? false
-    }, firstCard)
-    expect(hasColorPhoto).toBe(true)
+    await expectPreviewPhoto(dialog, 0)
     const [partial] = await expectA4(await downloadPdf(page, dialog), `carteles-gondola-${slug}.pdf`, 1)
     expectFixedGuides(partial!, signs.slice(0, 5).map(sign => sign.name))
     expect(requests.unexpected).toEqual([])
@@ -375,6 +387,60 @@ test.describe('shelf sign PDFs', () => {
       expect(sign?.text).toContain('Desde 3 unidades')
     }
     expect(requests.exportReads).toContainEqual([oil.id])
+    expect(requests.unexpected).toEqual([])
+  })
+
+  test('recovers a cached image for the preview and both PDF downloads', async ({ page }) => {
+    const requests = await adminFixture(page, [sugar, donFrancisco], false)
+    const url = `${backend.origin}/storage/v1/object/public/restaurant-assets/${donFrancisco.image_path}`
+    await page.addInitScript(target => {
+      const nativeFetch = window.fetch.bind(window)
+      const cacheModes: RequestCache[] = []
+      Object.defineProperty(window, '__shelfPhotoCacheModes', { value: cacheModes })
+      window.fetch = (input, init) => {
+        const requestUrl = input instanceof Request ? input.url : String(input)
+        if (requestUrl !== target) return nativeFetch(input, init)
+        const cache = init?.cache ?? (input instanceof Request ? input.cache : 'default')
+        cacheModes.push(cache)
+        // A normal image GET warmed the URL without CORS response headers.
+        const warmed = Array.from(document.images).some(image => image.currentSrc === target && image.complete && image.naturalWidth > 0)
+        if (warmed && cache !== 'reload') return Promise.reject(new TypeError('Failed to fetch'))
+        return nativeFetch(input, init)
+      }
+    }, url)
+    const expectWarmImage = async () => {
+      const image = page.locator(`img[src="${url}"]`).first()
+      await expect(image).toBeVisible()
+      await expect.poll(() => image.evaluate(node => node instanceof HTMLImageElement && node.complete && node.naturalWidth > 0)).toBe(true)
+    }
+    const expectReload = async () => {
+      const cacheModes = await page.evaluate(() => (window as Window & { __shelfPhotoCacheModes: RequestCache[] }).__shelfPhotoCacheModes)
+      expect(cacheModes).toEqual(['default', 'reload'])
+    }
+
+    await page.goto(productListPath)
+    await expectWarmImage()
+    await page.getByText('Más acciones', { exact: true }).click()
+    await page.getByRole('button', { name: 'Impresión para góndola', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: 'Impresión para góndola' })
+    await dialog.getByRole('button', { name: 'Seleccionar todos los resultados' }).click()
+    await expectPreviewPage(dialog, 1, 1, 2)
+    const [lot] = await expectA4(await downloadPdf(page, dialog), `carteles-gondola-${slug}.pdf`, 1)
+    expectFixedGuides(lot!, [sugar.name, donFrancisco.name])
+    expect(lot?.guides.map(guide => guide.imageCount)).toEqual([0, 1])
+    expect(lot?.text).not.toMatch(/sin foto/i)
+    await expectPreviewPhoto(dialog, 1)
+    await expectReload()
+
+    await page.goto(`${productListPath}/${donFrancisco.id}`)
+    await expectWarmImage()
+    await page.getByRole('button', { name: 'Descargar cartel de góndola', exact: true }).click()
+    await expectPreviewPage(dialog, 1, 1, 1)
+    const [single] = await expectA4(await downloadPdf(page, dialog), `cartel-gondola-${slug}.pdf`, 1)
+    expectFixedGuides(single!, [donFrancisco.name])
+    expect(single?.guides[0]?.imageCount).toBe(1)
+    await expectPreviewPhoto(dialog, 0)
+    await expectReload()
     expect(requests.unexpected).toEqual([])
   })
 })
