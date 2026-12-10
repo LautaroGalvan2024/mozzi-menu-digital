@@ -150,9 +150,36 @@ function pageContents(page: PDFPage) {
     ? Array.from({ length: contents.size() }, (_, index) => contents.lookup(index)) : [contents]
   const commands = streams.map(stream => stream instanceof PDFRawStream
     ? Buffer.from(decodePDFRawStream(stream).decode()).toString('latin1') : '').join('\n')
-  const text = Array.from(commands.matchAll(/<([\da-f]+)>\s*Tj\b/gi), match => Buffer.from(match[1]!, 'hex').toString('latin1')).join(' ').replace(/\s+/g, ' ')
-  const guides = Array.from(commands.matchAll(/\[[\d.]+(?:\s+[\d.]+)+\]\s+\d+\s+d\b/g)).length
-  return { text, guides }
+  const cutPaths = [...commands.matchAll(/\[[\d.]+(?: [\d.]+)+\] \d+ d\n1 0 0 1 ([\d.]+) ([\d.]+) cm\n(?:1 0 0 1 0 0 cm\n){2}0 0 m\n0 ([\d.]+) l\n([\d.]+) \3 l\n\4 0 l\nh\nS\b/g)]
+  return {
+    text: pdfText(commands),
+    guides: cutPaths.map((path, index) => ({
+      x: Number(path[1]), y: Number(path[2]), height: Number(path[3]), width: Number(path[4]),
+      text: pdfText(commands.slice(path.index, cutPaths[index + 1]?.index)),
+    })),
+  }
+}
+
+function pdfText(commands: string) {
+  return Array.from(commands.matchAll(/<([\da-f]+)>\s*Tj\b/gi), match => Buffer.from(match[1]!, 'hex').toString('latin1')).join(' ').replace(/\s+/g, ' ')
+}
+
+function expectFixedGuides(page: ReturnType<typeof pageContents>, names: readonly string[]) {
+  // Match the physical dimensions and slot positions of the released four-product A4 layout.
+  const height = 187.9725
+  const width = 547.28
+  const margin = 24
+  const gap = 14
+  expect(page.guides).toHaveLength(names.length)
+  for (const [slot, name] of names.entries()) {
+    const guide = page.guides[slot]!
+    expect(guide.x).toBeCloseTo(margin, 3)
+    expect(guide.y).toBeCloseTo(841.89 - margin - height - slot * (height + gap), 3)
+    expect(guide.width).toBeCloseTo(width, 3)
+    expect(guide.height).toBeCloseTo(height, 3)
+    expect(guide.text).toContain(name)
+    expect(page.text.split(name)).toHaveLength(2)
+  }
 }
 
 async function expectA4(download: Download, filename: string, pageCount: number) {
@@ -213,6 +240,7 @@ test.describe('shelf sign PDFs', () => {
     await expect(normalProduct).not.toBeVisible()
     await dialog.getByRole('button', { name: 'Seleccionar todos los resultados' }).click()
     const [offersPage] = await expectA4(await downloadPdf(page, dialog), `carteles-gondola-${slug}.pdf`, 1)
+    expectFixedGuides(offersPage!, [oil.name, yerba.name])
     expect(offersPage?.text).toContain('Aceite Cañuelas')
     expect(offersPage?.text).toContain('Yerba mate')
     expect(offersPage?.text).not.toContain('Azúcar')
@@ -226,6 +254,8 @@ test.describe('shelf sign PDFs', () => {
     await checkbox(yerba).check()
 
     const [first, last] = await expectA4(await downloadPdf(page, dialog), `carteles-gondola-${slug}.pdf`, 2)
+    expectFixedGuides(first!, [oil.name, sugar.name])
+    expectFixedGuides(last!, [yerba.name])
     expect(first?.text).toContain('Aceite Cañuelas')
     expect(first?.text).toContain('3.500,00')
     expect(first?.text).toContain('3.330,00')
@@ -263,10 +293,10 @@ test.describe('shelf sign PDFs', () => {
 
       const pages = await expectA4(await downloadPdf(page, dialog), `carteles-gondola-${slug}.pdf`, total)
       for (const [index, actual] of pages.entries()) {
-        const expected = signs.slice(index * perPage, (index + 1) * perPage)
-        expect(actual.guides).toBe(expected.length)
-        for (const sign of expected) expect(actual.text).toContain(sign.name)
+        const names = signs.slice(index * perPage, (index + 1) * perPage).map(sign => sign.name)
+        expectFixedGuides(actual, names)
       }
+      for (const sign of signs) expect(pages.filter(sheet => sheet.text.includes(sign.name))).toHaveLength(1)
       expect(pages[0]?.text).toContain('3.500,00')
       expect(pages[0]?.text).toContain('3.330,00')
       expect(pages[0]?.text).toContain('Desde 3 unidades')
@@ -280,14 +310,16 @@ test.describe('shelf sign PDFs', () => {
     await page.goto(`/admin/catalogo/productos/${oil.id}`)
     await page.getByRole('button', { name: 'Descargar cartel de góndola' }).click()
     const dialog = page.getByRole('dialog', { name: 'Impresión para góndola' })
-    await dialog.getByRole('combobox', { name: 'Productos por hoja' }).selectOption('4')
-    await expectPreviewPage(dialog, 1, 1)
-    const [sign] = await expectA4(await downloadPdf(page, dialog), `cartel-gondola-${slug}.pdf`, 1)
-    expect(sign?.text).toContain('Aceite Cañuelas')
-    expect(sign?.text).toContain('3.500,00')
-    expect(sign?.text).toContain('3.330,00')
-    expect(sign?.text).toContain('Desde 3 unidades')
-    expect(sign?.guides).toBe(1)
+    const density = dialog.getByRole('combobox', { name: 'Productos por hoja' })
+    for (const perPage of ['2', '3', '4']) {
+      await density.selectOption(perPage)
+      await expectPreviewPage(dialog, 1, 1)
+      const [sign] = await expectA4(await downloadPdf(page, dialog), `cartel-gondola-${slug}.pdf`, 1)
+      expectFixedGuides(sign!, [oil.name])
+      expect(sign?.text).toContain('3.500,00')
+      expect(sign?.text).toContain('3.330,00')
+      expect(sign?.text).toContain('Desde 3 unidades')
+    }
     expect(requests.exportReads).toContainEqual([oil.id])
     expect(requests.unexpected).toEqual([])
   })

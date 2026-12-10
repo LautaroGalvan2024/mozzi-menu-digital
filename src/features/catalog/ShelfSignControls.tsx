@@ -44,6 +44,7 @@ export function ShelfSignSelectionDialog({ restaurant, initialSearch = '', onClo
   const densityInput = useRef<HTMLSelectElement>(null)
   const titleId = useId()
   const descriptionId = useId()
+  const densityHintId = useId()
   const [search, setSearch] = useState(initialSearch)
   const [offersOnly, setOffersOnly] = useState(false)
   const [selection, setSelection] = useState(() => new Set(productId ? [productId] : []))
@@ -181,7 +182,7 @@ export function ShelfSignSelectionDialog({ restaurant, initialSearch = '', onClo
         <div className="shelf-sign-output">
           <label className="field shelf-sign-density">
             <span>Productos por hoja</span>
-            <select ref={densityInput} value={productsPerPage} onChange={event => {
+            <select ref={densityInput} aria-describedby={densityHintId} value={productsPerPage} onChange={event => {
               const density = densities.find(value => String(value) === event.target.value)
               if (density && density !== productsPerPage) {
                 setPreviewedPdf(null)
@@ -191,6 +192,7 @@ export function ShelfSignSelectionDialog({ restaurant, initialSearch = '', onClo
               {densities.map(density => <option key={density} value={density}>{density}</option>)}
             </select>
           </label>
+          <p id={densityHintId} className="text-sm">Todos los carteles mantienen la misma medida.</p>
           <p className="text-sm" role="status">
             {selectedCount} {selectedCount === 1 ? 'producto seleccionado' : 'productos seleccionados'}
             {sheetCount > 0 ? ` · ${sheetCount} ${sheetCount === 1 ? 'hoja A4' : 'hojas A4'}` : ''}
