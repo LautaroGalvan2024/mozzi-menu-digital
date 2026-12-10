@@ -3,50 +3,14 @@ import QRCode from 'qrcode'
 import { cartProductName } from '../../lib/catalog-presentation'
 import { currentProductPrice, formatMoney } from '../../lib/money'
 import { effectiveQuantityPrices } from '../../lib/quantity-pricing'
-import { publicAssetUrl } from '../../lib/supabase/public-assets'
-import { assetVariantPaths } from '../../lib/images/responsive'
 import { downloadBlob } from '../../lib/download'
 import { env } from '../../lib/env'
+import { loadPdfImage, wrapPdfText } from '../../lib/pdf'
 import type { CommerceChannel } from '../../lib/commerce-channel'
 import { campaignPath, productCampaignPath, type PublicCampaign } from './campaigns'
 
-function encodable(value: string, font: PDFFont) {
-  return [...value.replace(/\s+/g, ' ')].map(character => { try { font.encodeText(character); return character } catch { return '?' } }).join('')
-}
-export function wrapPdfText(value: string, font: PDFFont, size: number, width: number, maxLines: number) {
-  const lines: string[] = []; let line = ''
-  for (const word of encodable(value, font).trim().split(' ')) {
-    const candidate = line ? `${line} ${word}` : word
-    if (font.widthOfTextAtSize(candidate, size) <= width) { line = candidate; continue }
-    if (line) { lines.push(line); line = '' }
-    for (const character of word) {
-      if (font.widthOfTextAtSize(line + character, size) > width && line) { lines.push(line); line = '' }
-      line += character
-    }
-  }
-  if (line) lines.push(line.trim())
-  if (lines.length > maxLines) { lines.length = maxLines; lines[maxLines - 1] = `${lines[maxLines - 1]!.slice(0, -3)}...` }
-  return lines
-}
 function write(page: PDFPage, value: string, font: PDFFont, x: number, y: number, size: number, width: number, maxLines = 1) {
   wrapPdfText(value, font, size, width, maxLines).forEach((line, index) => page.drawText(line, { x, y: y - index * (size + 4), size, font, color: rgb(0.14, 0.15, 0.18) }))
-}
-async function imageBytes(path: string | null): Promise<ArrayBuffer | null> {
-  const url = publicAssetUrl(path ? assetVariantPaths(path)[0] ?? path : null)
-  if (!url) return null
-  try {
-    const response = await fetch(url, { signal: AbortSignal.timeout(10_000), credentials: 'omit' })
-    if (!response.ok || Number(response.headers.get('content-length') ?? 0) > 1024 * 1024) return null
-    const blob = await response.blob()
-    if (blob.size > 1024 * 1024) return null
-    const bitmap = await createImageBitmap(blob)
-    const canvas = document.createElement('canvas'); const ratio = Math.min(1, 500 / Math.max(bitmap.width, bitmap.height))
-    canvas.width = Math.max(1, Math.round(bitmap.width * ratio)); canvas.height = Math.max(1, Math.round(bitmap.height * ratio))
-    const context = canvas.getContext('2d')
-    if (!context) { bitmap.close(); return null }
-    context.fillStyle = '#fff'; context.fillRect(0, 0, canvas.width, canvas.height); context.drawImage(bitmap, 0, 0, canvas.width, canvas.height); bitmap.close()
-    return await new Promise<ArrayBuffer | null>(resolve => canvas.toBlob(output => { if (output) void output.arrayBuffer().then(resolve); else resolve(null) }, 'image/png'))
-  } catch { return null }
 }
 export async function createCampaignPdf(data: PublicCampaign, channel: CommerceChannel, onProgress?: (current: number, total: number) => void) {
   if (data.expired) throw new Error('Esta revista ya finalizó. Abrí el catálogo para consultar precios actuales.')
@@ -59,12 +23,12 @@ export async function createCampaignPdf(data: PublicCampaign, channel: CommerceC
   const money = (amount: number) => formatMoney(amount, data.restaurant.currencyCode, data.restaurant.locale)
   const brand = /^#[\da-f]{6}$/i.test(data.restaurant.primaryColor) ? data.restaurant.primaryColor : '#ff6d00'
   const brandColor = rgb(Number.parseInt(brand.slice(1, 3), 16) / 255, Number.parseInt(brand.slice(3, 5), 16) / 255, Number.parseInt(brand.slice(5, 7), 16) / 255)
-  const logoBytes = await imageBytes(data.restaurant.logoPath)
+  const logoBytes = await loadPdfImage(data.restaurant.logoPath)
   const logo = logoBytes ? await pdf.embedPng(logoBytes) : null
   const productImages: (ArrayBuffer | null)[] = []
   // Bounded concurrency keeps a long magazine responsive without requesting every image at once.
   for (let start = 0; start < data.products.length; start += 4) {
-    productImages.push(...await Promise.all(data.products.slice(start, start + 4).map(product => imageBytes(product.imagePath ?? product.family?.imagePath ?? null))))
+    productImages.push(...await Promise.all(data.products.slice(start, start + 4).map(product => loadPdfImage(product.imagePath ?? product.family?.imagePath ?? null))))
     onProgress?.(Math.min(start + 4, data.products.length), data.products.length)
   }
   const count = Math.max(1, Math.ceil(data.products.length / 6))

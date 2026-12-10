@@ -1,5 +1,5 @@
 import { useQuery,useQueryClient } from '@tanstack/react-query'
-import { ChevronDown, CircleCheck, CircleX, Eye, EyeOff, ImageIcon, ListOrdered, MoreHorizontal, Plus, Search, Star } from 'lucide-react'
+import { ChevronDown, CircleCheck, CircleX, Eye, EyeOff, ImageIcon, ListOrdered, MoreHorizontal, Plus, Printer, Search, Star } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link, useLocation } from 'react-router'
 import { z } from 'zod'
@@ -20,6 +20,7 @@ import { ProductFamilies } from './ProductFamilies'
 import { safeProductSearch } from './product-search'
 import { ProductImagesExport } from './ProductImagesExport'
 import { OfferOrderDialog } from './OfferOrderDialog'
+import { ShelfSignSelectionDialog } from './ShelfSignControls'
 import './catalog-admin.css'
 
 const schema=z.object({id:z.string().uuid(),name:z.string(),code:z.string(),description:z.string(),base_price_cents:z.union([z.number(),z.string()]),promotional_price_cents:z.union([z.number(),z.string()]).nullable(),promotion_starts_at:z.string().nullable(),promotion_ends_at:z.string().nullable(),image_path:z.string().nullable(),active:z.boolean(),available:z.boolean(),featured:z.boolean(),sort_order:z.number().int(),category_id:z.string().uuid(),categories:z.object({name:z.string()}).nullable()})
@@ -34,8 +35,10 @@ export function ProductsPage(){
   const debouncedSearch=useDebouncedValue(search,300)
   const [orderEditor, setOrderEditor] = useState<string | null>(null)
   const [orderSaved, setOrderSaved] = useState<string | null>(null)
+  const [shelfSignRestaurant, setShelfSignRestaurant] = useState<string | null>(null)
   const normalizedSearch=safeProductSearch(debouncedSearch.normalize('NFC'))
   useEffect(()=>setPage(0),[normalizedSearch,scope.selected?.id])
+  useEffect(() => setShelfSignRestaurant(null), [scope.selected?.id])
   const query=useQuery<{ rows: z.infer<typeof schema>[]; count: number }>({
     queryKey:[...queryKeys.products(scope.selected?.id),page,normalizedSearch],
     enabled:Boolean(scope.selected),
@@ -103,6 +106,14 @@ export function ProductsPage(){
         <details className="catalog-command-menu" onKeyDown={event => { if (event.key === 'Escape') { event.currentTarget.open = false; event.currentTarget.querySelector('summary')?.focus() } }}>
           <summary className="button-secondary list-none [&::-webkit-details-marker]:hidden">Más acciones<ChevronDown className="h-4 w-4" aria-hidden /></summary>
           <div className="catalog-command-menu-popover">
+            {restaurant.data && scope.selected ? <button type="button" className="catalog-command-menu-action" aria-haspopup="dialog" onClick={event => {
+              const menu = event.currentTarget.closest('details')
+              if (menu) {
+                menu.open = false
+                menu.querySelector('summary')?.focus()
+              }
+              setShelfSignRestaurant(restaurant.data.id)
+            }}><Printer className="h-4 w-4" aria-hidden />Impresión para góndola</button> : null}
             {scope.selected ? <ProductImagesExport key={`images-${scope.selected.id}`} restaurantId={scope.selected.id} /> : null}
           </div>
         </details>
@@ -151,6 +162,9 @@ export function ProductsPage(){
     </div>}
     {total>PAGE_SIZE?<nav className="admin-data-pagination" aria-label="Páginas de productos"><p className="text-sm text-stone-500">Página {page+1} de {Math.max(1,Math.ceil(total/PAGE_SIZE))}</p><div className="flex gap-2"><button className="button-secondary" type="button" disabled={page===0||query.isFetching} onClick={()=>setPage(value=>Math.max(0,value-1))}>Anterior</button><button className="button-secondary" type="button" disabled={(page+1)*PAGE_SIZE>=total||query.isFetching} onClick={()=>setPage(value=>value+1)}>Siguiente</button></div></nav>:null}
     </AdminDataRegion>
+    {shelfSignRestaurant && restaurant.data?.id === shelfSignRestaurant && scope.selected?.id === shelfSignRestaurant
+      ? <ShelfSignSelectionDialog key={shelfSignRestaurant} restaurant={restaurant.data} initialSearch={search} onClose={() => setShelfSignRestaurant(null)} />
+      : null}
     {orderEditor && orderEditor === scope.selected?.id && restaurant.data?.store_enabled ? <OfferOrderDialog key={orderEditor}
       restaurantId={orderEditor} currency={restaurant.data.currency_code} locale={restaurant.data.locale}
       onClose={() => setOrderEditor(null)}

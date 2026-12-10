@@ -641,3 +641,38 @@
   display: grid;
   gap: 14px;
 }
+
+.shelf-sign-dialog {
+  width: min(43rem, calc(100% - 24px));
+}
+
+.shelf-sign-content, .shelf-sign-picker {
+  display: grid;
+  min-width: 0;
+  gap: .8rem;
+}
+
+.shelf-sign-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: .65rem 1rem;
+}
+
+.shelf-sign-filters .field {
+  flex: 1 1 13rem;
+  min-width: 0;
+}
+
+.shelf-sign-offers {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  min-height: 44px;
+}
+
+.shelf-sign-results {
+  max-height: min(38dvh, 20rem);
+  overflow: auto;
+  overscroll-behavior: contain;
+}

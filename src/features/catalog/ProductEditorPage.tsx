@@ -22,6 +22,7 @@ import { supabase } from '../../lib/supabase/client'
 import { useRestaurantScope } from '../restaurants/RestaurantScope'
 import { clearProductAttempt, clearProductSave, persistProductSave, recoverProductDraft, recoverProductSave, saveProductAttempt, type ProductSaveAttempt, type ProductDraft } from './product-draft'
 import { catalogStockError, catalogStockSchema, isDefinitiveCatalogError, parseStockQuantity } from './catalog-stock'
+import { ShelfSignDownloadButton } from './ShelfSignControls'
 
 type GroupDraft = ProductDraft['groups'][number]
 type OptionDraft = GroupDraft['options'][number]
@@ -747,7 +748,12 @@ function ProductEditor({ actorId }: { actorId: string }) {
         eyebrow="Catálogo"
         title={isNew ? 'Nuevo producto' : 'Editar producto'}
         {...(!isNew && draft.name ? { description: draft.name } : {})}
-        actions={<Link className="button-secondary" to="/admin/catalogo/productos"><ArrowLeft className="h-4 w-4" />Volver</Link>}
+        actions={<>
+          {!isNew && productId && restaurant.data && product.data
+            ? <ShelfSignDownloadButton key={productId} productId={productId} restaurant={restaurant.data} />
+            : null}
+          <Link className="button-secondary" to="/admin/catalogo/productos"><ArrowLeft className="h-4 w-4" />Volver</Link>
+        </>}
       />
       <div className="catalog-editor">
         <SectionNavigation
