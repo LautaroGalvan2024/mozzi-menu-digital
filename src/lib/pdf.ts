@@ -44,12 +44,16 @@ export function wrapPdfText(value: string, font: PDFFont, size: number, width: n
 
 export async function loadPdfImage(
   path: string | null,
-  { maxDimension = 500, maxBytes = 1024 * 1024, variant = 0, type = 'image/png', fallbackToAvailable = false, signal }: {
+  {
+    maxDimension = 500, maxBytes = 1024 * 1024, variant = 0, type = 'image/png',
+    fallbackToAvailable = false, retryWithCacheReload = false, signal,
+  }: {
     maxDimension?: number
     maxBytes?: number
     variant?: number
     type?: 'image/png' | 'image/jpeg'
     fallbackToAvailable?: boolean
+    retryWithCacheReload?: boolean
     signal?: AbortSignal | undefined
   } = {},
 ): Promise<ArrayBuffer | null> {
@@ -59,18 +63,32 @@ export async function loadPdfImage(
   const candidates = fallbackToAvailable ? new Set([preferred, path, ...variants]) : [preferred]
   for (const candidate of candidates) {
     if (signal?.aborted) break
-    const image = await rasterizePdfImage(candidate, maxDimension, maxBytes, type, signal)
+    const image = await rasterizePdfImage(candidate, maxDimension, maxBytes, type, retryWithCacheReload, signal)
     if (image) return image
   }
   return null
 }
 
-async function rasterizePdfImage(path: string, maxDimension: number, maxBytes: number, type: string, signal?: AbortSignal) {
+async function fetchPdfImage(url: string, signal: AbortSignal, retryWithCacheReload: boolean) {
+  const request: RequestInit = { signal, credentials: 'omit' }
+  try {
+    return await fetch(url, request)
+  } catch (error) {
+    if (!retryWithCacheReload || !(error instanceof TypeError) || signal.aborted) throw error
+    // A catalog <img> request may have cached the same URL without CORS headers.
+    return fetch(url, { ...request, cache: 'reload' })
+  }
+}
+
+async function rasterizePdfImage(
+  path: string, maxDimension: number, maxBytes: number, type: string, retryWithCacheReload: boolean, signal?: AbortSignal,
+) {
   const url = publicAssetUrl(path)
   if (!url) return null
   try {
     const timeout = AbortSignal.timeout(10_000)
-    const response = await fetch(url, { signal: signal ? AbortSignal.any([signal, timeout]) : timeout, credentials: 'omit' })
+    const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout
+    const response = await fetchPdfImage(url, requestSignal, retryWithCacheReload)
     if (!response.ok || Number(response.headers.get('content-length') ?? 0) > maxBytes) return null
     const blob = await response.blob()
     if (blob.size > maxBytes) return null

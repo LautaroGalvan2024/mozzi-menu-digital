@@ -196,7 +196,9 @@ export async function createShelfSignsPdf(
     regular: await pdf.embedFont(StandardFonts.Helvetica),
     bold: await pdf.embedFont(StandardFonts.HelveticaBold),
   }
-  const logoBytes = await loadPdfImage(merchant.logoPath, { variant: 1, fallbackToAvailable: true, signal })
+  const logoBytes = await loadPdfImage(merchant.logoPath, {
+    variant: 1, fallbackToAvailable: true, retryWithCacheReload: true, signal,
+  })
   signal?.throwIfAborted()
   const logo = logoBytes ? await pdf.embedPng(logoBytes).catch(() => null) : null
   const images = new Map<string, Promise<PDFImage | null>>()
@@ -206,7 +208,8 @@ export async function createShelfSignsPdf(
     const existing = images.get(path)
     if (existing) return existing
     const image = loadPdfImage(path, {
-      variant: 1, maxDimension: 1000, maxBytes: 15 * 1024 * 1024, type: 'image/jpeg', fallbackToAvailable: true, signal,
+      variant: 1, maxDimension: 1000, maxBytes: 15 * 1024 * 1024, type: 'image/jpeg',
+      fallbackToAvailable: true, retryWithCacheReload: true, signal,
     })
       .then(bytes => bytes ? pdf.embedJpg(bytes).catch(() => null) : null)
     images.set(path, image)
