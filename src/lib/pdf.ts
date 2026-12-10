@@ -1,0 +1,91 @@
+import type { PDFFont } from 'pdf-lib'
+import { assetVariantPaths } from './images/responsive'
+import { publicAssetUrl } from './supabase/public-assets'
+
+export function encodablePdfText(value: string, font: PDFFont) {
+  return [...value.replace(/\s+/g, ' ')].map(character => {
+    try {
+      font.encodeText(character)
+      return character
+    } catch {
+      return '?'
+    }
+  }).join('')
+}
+
+export function wrapPdfText(value: string, font: PDFFont, size: number, width: number, maxLines: number) {
+  const lines: string[] = []
+  let line = ''
+  for (const word of encodablePdfText(value, font).trim().split(' ')) {
+    const candidate = line ? `${line} ${word}` : word
+    if (font.widthOfTextAtSize(candidate, size) <= width) {
+      line = candidate
+      continue
+    }
+    if (line) {
+      lines.push(line)
+      line = ''
+    }
+    for (const character of word) {
+      if (font.widthOfTextAtSize(line + character, size) > width && line) {
+        lines.push(line)
+        line = ''
+      }
+      line += character
+    }
+  }
+  if (line) lines.push(line.trim())
+  if (lines.length > maxLines) {
+    lines.length = maxLines
+    lines[maxLines - 1] = `${lines[maxLines - 1]!.slice(0, -3)}...`
+  }
+  return lines
+}
+
+export async function loadPdfImage(
+  path: string | null,
+  { maxDimension = 500, variant = 0, type = 'image/png', fallbackToOriginal = false, signal }: {
+    maxDimension?: number
+    variant?: number
+    type?: 'image/png' | 'image/jpeg'
+    fallbackToOriginal?: boolean
+    signal?: AbortSignal | undefined
+  } = {},
+): Promise<ArrayBuffer | null> {
+  if (!path || signal?.aborted) return null
+  const preferred = assetVariantPaths(path)[variant] ?? path
+  const image = await rasterizePdfImage(preferred, maxDimension, type, signal)
+  if (image || preferred === path || !fallbackToOriginal || signal?.aborted) return image
+  return rasterizePdfImage(path, maxDimension, type, signal)
+}
+
+async function rasterizePdfImage(path: string, maxDimension: number, type: string, signal?: AbortSignal) {
+  const url = publicAssetUrl(path)
+  if (!url) return null
+  try {
+    const timeout = AbortSignal.timeout(10_000)
+    const response = await fetch(url, { signal: signal ? AbortSignal.any([signal, timeout]) : timeout, credentials: 'omit' })
+    const imageLimit = 1024 * 1024
+    if (!response.ok || Number(response.headers.get('content-length') ?? 0) > imageLimit) return null
+    const blob = await response.blob()
+    if (blob.size > imageLimit) return null
+    const bitmap = await createImageBitmap(blob)
+    const canvas = document.createElement('canvas')
+    try {
+      const ratio = Math.min(1, maxDimension / Math.max(bitmap.width, bitmap.height))
+      canvas.width = Math.max(1, Math.round(bitmap.width * ratio))
+      canvas.height = Math.max(1, Math.round(bitmap.height * ratio))
+      const context = canvas.getContext('2d')
+      if (!context) return null
+      context.fillStyle = '#fff'
+      context.fillRect(0, 0, canvas.width, canvas.height)
+      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
+    } finally {
+      bitmap.close()
+    }
+    const output = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, type, 0.92))
+    return output ? await output.arrayBuffer() : null
+  } catch {
+    return null
+  }
+}
