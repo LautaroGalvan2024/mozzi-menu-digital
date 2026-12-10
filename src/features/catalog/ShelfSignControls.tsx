@@ -16,7 +16,7 @@ import { ShelfSignPreview } from './ShelfSignPreview'
 import './bulk-prices.css'
 
 const emptyProducts: readonly ShelfSignProduct[] = []
-const densities = [2, 3, 4] as const
+const densities = [2, 3, 4, 6] as const
 
 function searchText(value: string) {
   return value.trim().normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase()
