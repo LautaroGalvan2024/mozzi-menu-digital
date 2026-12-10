@@ -31,6 +31,27 @@ function encoded(value: string) {
   return Buffer.from(value, 'latin1').toString('hex').toUpperCase()
 }
 
+function readFrames(content: string) {
+  // pdf-lib draws each rectangle from the local origin after a translation.
+  const rectangle = /(\[(?:3 3)?\]) 0 d\n1 0 0 1 ([\d.]+) ([\d.]+) cm\n(?:1 0 0 1 0 0 cm\n){2}0 0 m\n0 ([\d.]+) l\n([\d.]+) [\d.]+ l/g
+  return Array.from(content.matchAll(rectangle), ([, dash, x, y, height, width]) => ({
+    guide: dash === '[3 3]',
+    bounds: [Number(x), Number(y), Number(width), Number(height)],
+  }))
+}
+
+function expectedFrames(count: number) {
+  // Geometry of the four-slot A4 template, in PDF points.
+  const slotPitch = 201.9725
+  return Array.from({ length: count }, (_, slot) => [
+    { guide: true, bounds: [24, expect.closeTo(629.9175 - slot * slotPitch, 7), 547.28, 187.9725] },
+    { guide: false, bounds: [
+      expect.closeTo(29.575868542, 7), expect.closeTo(635.493368542 - slot * slotPitch, 7),
+      expect.closeTo(536.128262917, 7), expect.closeTo(176.820762917, 7),
+    ] },
+  ]).flat()
+}
+
 async function readPdf(blob: Blob) {
   const pdf = await PDFDocument.load(await readBlob(blob))
   return pdf.getPages().map(page => {
@@ -41,7 +62,7 @@ async function readPdf(blob: Blob) {
       if (!(stream instanceof PDFRawStream)) throw new Error('Contenido de impresión inválido')
       return new TextDecoder().decode(decodePDFRawStream(stream).decode())
     }).join('\n')
-    return { size: [page.getWidth(), page.getHeight()], content, guides: [...content.matchAll(/\[3 3\] 0 d/g)].length }
+    return { size: [page.getWidth(), page.getHeight()], content, frames: readFrames(content) }
   })
 }
 
@@ -55,31 +76,42 @@ describe('shelf sign PDF', () => {
 
     const pages = await readPdf(blob)
     expect(pages.map(page => page.size)).toEqual([PageSizes.A4, PageSizes.A4])
-    expect(pages.map(page => page.guides)).toEqual([2, 1])
+    expect(pages.map(page => page.frames)).toEqual([expectedFrames(2), expectedFrames(1)])
     expect(pages[0]?.content).toContain(encoded('Desde 3 unidades'))
     expect(pages[0]?.content).toContain(encoded('3.330,00'))
     expect(pages[0]?.content).toContain(encoded('3.500,00'))
     expect(pages[1]?.content).toContain(encoded('PRECIO TOTAL'))
   })
 
-  it.each([3, 4] as const)('prints %d signs per A4 sheet without adding empty signs or dropping products', async density => {
-    const products = Array.from({ length: density + 1 }, (_, index) => ({
-      ...product, id: String(index), name: `Producto número ${index + 1}`,
-    }))
-    const pages = await readPdf(await createShelfSignsPdf(products, merchant, undefined, undefined, density))
+  it.each([
+    { capacity: 2, filled: [1] },
+    { capacity: 2, filled: [2, 2, 1] },
+    { capacity: 3, filled: [2] },
+    { capacity: 3, filled: [3, 2] },
+    { capacity: 4, filled: [3] },
+    { capacity: 4, filled: [4] },
+    { capacity: 4, filled: [4, 1] },
+  ] as const)('keeps the four-slot frame bounds at capacity $capacity with $filled signs on each sheet',
+    async ({ capacity, filled }) => {
+      const products = Array.from({ length: filled.reduce<number>((sum, count) => sum + count, 0) }, (_, index) => ({
+        ...product, id: String(index), name: `Producto número ${index + 1}`,
+      }))
+      const pages = await readPdf(await createShelfSignsPdf(products, merchant, undefined, undefined, capacity))
 
-    expect(pages.map(page => page.size)).toEqual([PageSizes.A4, PageSizes.A4])
-    expect(pages.map(page => page.guides)).toEqual([density, 1])
-    for (const [index, entry] of products.entries()) {
-      const name = encoded(entry.name)
-      expect(pages[Math.floor(index / density)]?.content).toContain(name)
-      expect(pages.map(page => page.content).join('').split(name)).toHaveLength(2)
-    }
-  })
+      expect(pages.map(page => page.size)).toEqual(filled.map(() => PageSizes.A4))
+      expect(pages.map(page => page.frames)).toEqual(filled.map(expectedFrames))
+      for (const [index, entry] of products.entries()) {
+        const name = encoded(entry.name)
+        expect(pages[Math.floor(index / capacity)]?.content).toContain(name)
+        expect(pages.map(page => page.content).join('').split(name)).toHaveLength(2)
+      }
+    },
+  )
 
-  it('preserves base price, unit discount and applicable bundle prices at four per sheet', async () => {
+  it('preserves the same long title and dense promotional pricing at all capacities', async () => {
     const packedProduct: ShelfSignProduct = {
       ...product,
+      name: 'Café molido tostado con presentación especial para cafetería y surtido familiar 900 ml',
       quantityThreshold: null,
       promotionalPriceCents: 340_000,
       quantityPrices: Array.from({ length: 19 }, (_, index) => {
@@ -87,15 +119,20 @@ describe('shelf sign PDF', () => {
         return { quantity, totalPriceCents: quantity * (250_000 - index * 1000) }
       }),
     }
-    const [page] = await readPdf(await createShelfSignsPdf([packedProduct], merchant, undefined, undefined, 4))
+    const [small, medium, full] = await Promise.all(([2, 3, 4] as const).map(async capacity => {
+      const [page] = await readPdf(await createShelfSignsPdf([packedProduct], merchant, undefined, undefined, capacity))
+      return page
+    }))
+    expect(small?.content).toBe(full?.content)
+    expect(medium?.content).toBe(full?.content)
 
-    expect(page?.content).toContain(encoded('3.500,00'))
-    expect(page?.content).toContain(encoded('3.400,00'))
-    expect(page?.content).toContain(encoded('2 unidades · PRECIO TOTAL'))
-    expect(page?.content).toContain(encoded('PRECIO TOTAL'))
+    expect(full?.content).toContain(encoded('900 ml'))
+    expect(full?.content).toContain(encoded('3.500,00'))
+    expect(full?.content).toContain(encoded('3.400,00'))
+    expect(full?.content).toContain(encoded('2 unidades · PRECIO TOTAL'))
     for (const { totalPriceCents } of packedProduct.quantityPrices) {
       const amount = new Intl.NumberFormat('es-AR', { minimumFractionDigits: 2 }).format(totalPriceCents / 100)
-      expect(page?.content).toContain(encoded(amount))
+      expect(full?.content).toContain(encoded(amount))
     }
   })
 })

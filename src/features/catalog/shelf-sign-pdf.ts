@@ -17,9 +17,12 @@ type Fonts = { regular: PDFFont; bold: PDFFont }
 type PriceRows = { label: string; price: number }[]
 
 const PAGE_MARGIN = 24
-const CUT_GAP = { 2: 20, 3: 16, 4: 14 } satisfies Record<ShelfSignDensity, number>
+const CUT_GAP = 14
+const TEMPLATE_SLOTS = 4
+const ORIGINAL_DESIGN_HEIGHT = 386.945
 const FRAME_INSET = 8
 const INNER_PADDING = 16
+const ADDITIONAL_PRICE_ROW_HEIGHT = 11
 const INK = grayscale(0.05)
 const RULE = grayscale(0.64)
 
@@ -82,25 +85,25 @@ function priceDisplay({ normalPriceCents, currentUnitPriceCents, threshold, bund
 
 function drawPrices(
   page: PDFPage, display: ReturnType<typeof priceDisplay>, money: (amount: number) => string, fonts: Fonts,
-  box: Box, density: ShelfSignDensity,
+  box: Box,
 ) {
   const { offerRows, condition, compactCondition, price, unit } = display
-  const compact = density !== 2
   let heroTop = box.y + box.height
-  const rowWidth = compact && offerRows.length === 2 ? (box.width - 12) / 2 : box.width
-  const rowHeight = density === 2 ? 36 : density === 3 ? 29 : 23
-  const amountSize = density === 2 ? 27 : density === 3 ? 21 : 16
+  const rowWidth = offerRows.length === 2 ? (box.width - 12) / 2 : box.width
+  const rowHeight = 23
+  const rowY = heroTop - rowHeight + 8
   offerRows.forEach((row, index) => {
-    const rowX = compact && index === 1 ? box.x + rowWidth + 12 : box.x
-    const rowY = heroTop - rowHeight + 8
-    fittedLine(page, row.label, fonts.regular, rowX, rowY, rowWidth * 0.48, compact ? 12 : 17)
-    fittedLine(page, money(row.price), fonts.bold, rowX + rowWidth * 0.5, rowY, rowWidth * 0.5, amountSize, 'right')
-    if (!compact || index === offerRows.length - 1) heroTop -= rowHeight
+    const rowX = index === 1 ? box.x + rowWidth + 12 : box.x
+    fittedLine(page, row.label, fonts.regular, rowX, rowY, rowWidth * 0.48, 12)
+    fittedLine(page, money(row.price), fonts.bold, rowX + rowWidth * 0.5, rowY, rowWidth * 0.5, 16, 'right')
   })
-  if (offerRows.length) horizontalRule(page, box.x, heroTop, box.width)
+  if (offerRows.length) {
+    heroTop -= rowHeight
+    horizontalRule(page, box.x, heroTop, box.width)
+  }
 
   const heroHeight = heroTop - box.y
-  if (compact && heroHeight < 82) {
+  if (heroHeight < 82) {
     fittedLine(page, compactCondition, fonts.bold, box.x, box.y + heroHeight * 0.73, box.width,
       Math.min(17, heroHeight * 0.25), 'center')
     fittedLine(page, money(price), fonts.bold, box.x, box.y + heroHeight * 0.14, box.width,
@@ -114,43 +117,38 @@ function drawPrices(
     box.x, box.y + heroHeight * 0.13, box.width, Math.min(21, heroHeight * 0.12), 'center')
 }
 
-function additionalLayout(count: number, density: ShelfSignDensity) {
-  const compact = density !== 2
-  const columns = compact ? Math.max(1, Math.min(4, count)) : count > 12 ? 3 : count > 5 ? 2 : 1
-  const rowHeight = compact ? density === 3 ? 13 : 11 : count > 10 ? 14 : 19
-  const height = count ? Math.ceil(count / columns) * rowHeight + (compact ? 4 : 8) : 0
-  return { columns, rowHeight, height }
+function additionalLayout(count: number) {
+  const columns = Math.max(1, Math.min(4, count))
+  const height = count ? Math.ceil(count / columns) * ADDITIONAL_PRICE_ROW_HEIGHT + 4 : 0
+  return { columns, height }
 }
 
 function drawAdditionalPrices(
   page: PDFPage, additional: ReturnType<typeof priceDisplay>['additional'], money: (amount: number) => string,
-  font: PDFFont, box: Box, density: ShelfSignDensity,
+  font: PDFFont, box: Box, columns: number,
 ) {
   if (additional.length === 0) return
-  const { columns, rowHeight } = additionalLayout(additional.length, density)
   const roof = box.y + box.height
-  const compact = density !== 2
+  const rowHeight = ADDITIONAL_PRICE_ROW_HEIGHT
   const columnGap = 12
   const columnWidth = (box.width - (columns - 1) * columnGap) / columns
+  const description = columns >= 3 ? 'u. por' : 'unidades por'
   horizontalRule(page, box.x, roof, box.width)
   additional.forEach((offer, index) => {
     const column = index % columns
-    const description = compact && columns >= 3 ? 'u. por' : 'unidades por'
-    const maxSize = compact ? Math.min(12, rowHeight - 1) : columns === 1 ? 15 : 12
     fittedLine(page, `${offer.quantity} ${description} ${money(offer.totalPriceCents)}`, font,
-      box.x + column * (columnWidth + columnGap), roof - (compact ? rowHeight - 1 : 13) - Math.floor(index / columns) * rowHeight,
-      columnWidth, maxSize, 'left')
+      box.x + column * (columnWidth + columnGap), roof - (rowHeight - 1) - Math.floor(index / columns) * rowHeight,
+      columnWidth, rowHeight - 1)
   })
 }
 
 function drawSign(page: PDFPage, slot: number, product: ShelfSignProduct, merchant: ShelfSignMerchant,
-  now: Date, fonts: Fonts, logo: PDFImage | null, photo: PDFImage | null, density: ShelfSignDensity,
+  now: Date, fonts: Fonts, logo: PDFImage | null, photo: PDFImage | null,
 ) {
-  const gap = CUT_GAP[density]
   const width = page.getWidth() - PAGE_MARGIN * 2
-  const height = (page.getHeight() - PAGE_MARGIN * 2 - gap * (density - 1)) / density
-  const top = page.getHeight() - PAGE_MARGIN - slot * (height + gap)
-  const heightScale = height / ((page.getHeight() - PAGE_MARGIN * 2 - CUT_GAP[2]) / 2)
+  const height = (page.getHeight() - PAGE_MARGIN * 2 - CUT_GAP * (TEMPLATE_SLOTS - 1)) / TEMPLATE_SLOTS
+  const top = page.getHeight() - PAGE_MARGIN - slot * (height + CUT_GAP)
+  const heightScale = height / ORIGINAL_DESIGN_HEIGHT
   const sizeScale = Math.sqrt(heightScale)
   const inset = FRAME_INSET * sizeScale
   const padding = INNER_PADDING * sizeScale
@@ -178,30 +176,25 @@ function drawSign(page: PDFPage, slot: number, product: ShelfSignProduct, mercha
 
   const display = priceDisplay(shelfSignPrices(product, now))
   const money = (amount: number) => formatMoney(amount, merchant.currencyCode, merchant.locale)
-  const detailHeight = additionalLayout(display.additional.length, density).height
+  const details = additionalLayout(display.additional.length)
   const priceInset = 15 * sizeScale
   const bodyY = frameY + priceInset
-  const contentY = density === 2 ? bodyY : bodyY + detailHeight
-  const bodyHeight = headerBottom - contentY - 10 * sizeScale
+  const priceY = bodyY + details.height
+  const bodyHeight = headerBottom - priceY - 10 * sizeScale
   const photoWidth = 144 * (0.6 + 0.4 * heightScale)
-  const photoBox = { x: contentX, y: contentY + 2, width: photoWidth - 12, height: bodyHeight - 4 }
+  const photoBox = { x: contentX, y: priceY + 2, width: photoWidth - 12, height: bodyHeight - 4 }
   if (photo) drawImage(page, photo, photoBox)
   else fittedLine(page, 'Sin foto', fonts.regular, photoBox.x, photoBox.y + photoBox.height / 2, photoBox.width, 13 * sizeScale, 'center')
 
   const dividerX = contentX + photoWidth
-  page.drawLine({ start: { x: dividerX, y: contentY }, end: { x: dividerX, y: contentY + bodyHeight }, thickness: 0.65, color: RULE })
+  page.drawLine({ start: { x: dividerX, y: priceY }, end: { x: dividerX, y: priceY + bodyHeight }, thickness: 0.65, color: RULE })
   const priceX = dividerX + priceInset
   const priceWidth = contentWidth - photoWidth - priceInset
-  const priceY = bodyY + detailHeight
   drawPrices(page, display, money, fonts, {
     x: priceX, y: priceY, width: priceWidth, height: headerBottom - 10 * sizeScale - priceY,
-  }, density)
-  drawAdditionalPrices(page, display.additional, money, fonts.bold, {
-    x: density === 2 ? priceX : contentX,
-    y: bodyY,
-    width: density === 2 ? priceWidth : contentWidth,
-    height: detailHeight,
-  }, density)
+  })
+  drawAdditionalPrices(page, display.additional, money, fonts.bold,
+    { x: contentX, y: bodyY, width: contentWidth, height: details.height }, details.columns)
 }
 
 export async function createShelfSignsPdf(
@@ -242,7 +235,7 @@ export async function createShelfSignsPdf(
     const photos = await Promise.all(sheet.map(product => imageFor(product.imagePath)))
     signal?.throwIfAborted()
     const page = pdf.addPage(PageSizes.A4)
-    sheet.forEach((product, slot) => drawSign(page, slot, product, merchant, now, fonts, logo, photos[slot] ?? null, productsPerPage))
+    sheet.forEach((product, slot) => drawSign(page, slot, product, merchant, now, fonts, logo, photos[slot] ?? null))
     onProgress?.(index + sheet.length, products.length)
   }
   signal?.throwIfAborted()
