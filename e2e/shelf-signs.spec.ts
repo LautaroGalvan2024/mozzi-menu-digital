@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises'
-import { expect, test, type Download, type Page } from '@playwright/test'
+import { expect, test, type Download, type Locator, type Page } from '@playwright/test'
 import { decodePDFRawStream, PDFArray, PDFDocument, PDFRawStream, type PDFPage } from 'pdf-lib'
 import { disabledStageOneFeatures } from './stage-one-fixture'
 
@@ -9,6 +9,21 @@ const userId = id(2)
 const category = { id: id(3), name: 'Almacén' }
 const slug = 'mayorista-las-colonias'
 const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aR/8AAAAASUVORK5CYII=', 'base64')
+const productionSmoke = process.env.E2E_SHELF_SIGNS_PRODUCTION === '1'
+const appOrigin = 'https://www.mozzi-comercio.online'
+const backend = new URL(productionSmoke ? 'https://supabase.mozzi-comercio.online' : 'https://e2e.invalid')
+const sessionKey = `sb-${backend.hostname.split('.')[0]}-auth-token`
+const productListPath = '/admin/catalogo/productos'
+const readRpc = new Set([
+  '/rest/v1/rpc/get_actor_authorization', '/rest/v1/rpc/get_stage_one_features', '/rest/v1/rpc/get_catalog_stock',
+])
+
+if (productionSmoke && (process.env.E2E_BASE_URL?.trim() !== appOrigin || process.env.E2E_LIVE === '1')) {
+  throw new Error('The shelf signs production smoke test requires the canonical production URL with live API access disabled.')
+}
+if (productionSmoke) {
+  test.use({ serviceWorkers: 'block', launchOptions: { args: ['--disable-background-networking', '--dns-prefetch-disable', '--no-pings'] } })
+}
 
 function product(number: number, code: string, name: string, basePrice: number) {
   return {
@@ -31,11 +46,13 @@ const yerba = {
   ...product(12, 'YER-1KG', 'Yerba mate 1 kg', 650000),
   product_quantity_prices: [{ quantity: 2, total_price_cents: 1150000 }],
 }
+const cookies = product(13, 'CAC-225', 'Galletitas Cachafaz Integrales Avena y Pasas 225 g', 240000)
+const tomato = product(14, 'PUR-210', 'Puré de tomate 210 g', 60000)
 const products = [oil, sugar, yerba, ...Array.from({ length: 60 }, (_, index) =>
   product(100 + index, `GEN-${index + 1}`, `Producto ${index + 1}`, 200000),
 )]
 
-async function adminFixture(page: Page) {
+async function adminFixture(page: Page, rows = products) {
   const timestamp = new Date().toISOString()
   const restaurant = {
     id: restaurantId, name: 'Mayorista Las Colonias', trade_name: 'Mayorista Las Colonias', slug, description: '', status: 'active',
@@ -52,19 +69,43 @@ async function adminFixture(page: Page) {
     Buffer.from(JSON.stringify({ sub: userId, aud: 'authenticated', role: 'authenticated', aal: 'aal1', exp: expiresAt })).toString('base64url'),
     Buffer.from('synthetic-signature').toString('base64url'),
   ].join('.')
-  await page.addInitScript(({ session, selected }) => {
-    localStorage.setItem('sb-e2e-auth-token', JSON.stringify(session))
-    localStorage.setItem('mozzi:selected-restaurant', selected)
-  }, { session: { user, access_token: token, refresh_token: 'synthetic-refresh', token_type: 'bearer', expires_in: 3600, expires_at: expiresAt }, selected: restaurantId })
-  await page.routeWebSocket('wss://e2e.invalid/**', socket => socket.close())
-
   const unexpected: string[] = []
+  if (productionSmoke) {
+    // Exercise deployed frontend files only. All data and authentication are intercepted below.
+    await page.context().route('**/*', async route => {
+      const request = route.request()
+      const url = new URL(request.url())
+      const isFrontend = url.origin === appOrigin && request.method() === 'GET' && (
+        url.pathname === productListPath || rows.some(row => url.pathname === `${productListPath}/${row.id}`) ||
+        ['/assets/', '/brand/', '/fonts/'].some(prefix => url.pathname.startsWith(prefix)) ||
+        url.pathname === '/favicon.png' || url.pathname === '/icons.svg'
+      )
+      if (isFrontend) {
+        const response = await route.fetch({ maxRedirects: 0 })
+        if (response.status() < 300 || response.status() >= 400) return route.fulfill({ response })
+      }
+      unexpected.push(`${request.method()} ${url.origin}${url.pathname}`)
+      return route.abort()
+    })
+    await page.context().routeWebSocket('**/*', socket => socket.close())
+  } else {
+    await page.routeWebSocket('wss://e2e.invalid/**', socket => socket.close())
+  }
+  await page.addInitScript(({ session, selected, key }) => {
+    localStorage.setItem(key, JSON.stringify(session))
+    localStorage.setItem('mozzi:selected-restaurant', selected)
+  }, { session: { user, access_token: token, refresh_token: 'synthetic-refresh', token_type: 'bearer', expires_in: 3600, expires_at: expiresAt }, selected: restaurantId, key: sessionKey })
+
   const exportReads: string[][] = []
   const membership = { restaurantId, status: 'active', role: 'restaurant_admin' }
-  await page.route('https://e2e.invalid/**', async route => {
+  await page.route(`${backend.origin}/**`, async route => {
     const request = route.request()
     const url = new URL(request.url())
     const path = url.pathname
+    if (request.method() !== 'GET' && !(request.method() === 'POST' && readRpc.has(path))) {
+      unexpected.push(`${request.method()} ${path}`)
+      return route.abort()
+    }
     if (path.startsWith('/storage/v1/object/public/restaurant-assets/')) {
       return route.fulfill({ contentType: 'image/png', body: image, headers: { 'access-control-allow-origin': '*' } })
     }
@@ -82,19 +123,20 @@ async function adminFixture(page: Page) {
     if (path === '/rest/v1/products') {
       expect(url.searchParams.get('restaurant_id')).toBe(`eq.${restaurantId}`)
       const condition = url.searchParams.get('id') ?? ''
-      if (condition.startsWith('eq.')) return route.fulfill({ json: products.find(row => row.id === condition.slice(3)) })
+      if (condition.startsWith('eq.')) return route.fulfill({ json: rows.find(row => row.id === condition.slice(3)) })
       if (url.searchParams.get('select')?.includes('product_quantity_prices(')) {
         expect(url.searchParams.get('deleted_at')).toBe('is.null')
         expect(url.searchParams.get('product_quantity_prices.active')).toBe('eq.true')
         if (condition.startsWith('in.(')) {
           const ids = condition.slice(4, -1).split(',')
           exportReads.push(ids)
-          return route.fulfill({ json: products.filter(row => ids.includes(row.id)) })
+          return route.fulfill({ json: rows.filter(row => ids.includes(row.id)) })
         }
         const after = condition.startsWith('gt.') ? condition.slice(3) : ''
-        return route.fulfill({ json: products.filter(row => row.id > after).slice(0, 30) })
+        return route.fulfill({ json: rows.filter(row => row.id > after).slice(0, 30) })
       }
-      return route.fulfill({ json: products.slice(0, 50), headers: { 'content-range': `0-49/${products.length}`, 'access-control-expose-headers': 'content-range' } })
+      const firstPage = rows.slice(0, 50)
+      return route.fulfill({ json: firstPage, headers: { 'content-range': `0-${firstPage.length - 1}/${rows.length}`, 'access-control-expose-headers': 'content-range' } })
     }
     unexpected.push(`${request.method()} ${path}`)
     return route.fulfill({ status: 400, json: { message: 'Unexpected request in the shelf signs fixture' } })
@@ -102,13 +144,15 @@ async function adminFixture(page: Page) {
   return { unexpected, exportReads }
 }
 
-function pageText(page: PDFPage) {
+function pageContents(page: PDFPage) {
   const contents = page.node.Contents()
   const streams = contents instanceof PDFArray
     ? Array.from({ length: contents.size() }, (_, index) => contents.lookup(index)) : [contents]
   const commands = streams.map(stream => stream instanceof PDFRawStream
     ? Buffer.from(decodePDFRawStream(stream).decode()).toString('latin1') : '').join('\n')
-  return Array.from(commands.matchAll(/<([\da-f]+)>\s*Tj\b/gi), match => Buffer.from(match[1]!, 'hex').toString('latin1')).join(' ').replace(/\s+/g, ' ')
+  const text = Array.from(commands.matchAll(/<([\da-f]+)>\s*Tj\b/gi), match => Buffer.from(match[1]!, 'hex').toString('latin1')).join(' ').replace(/\s+/g, ' ')
+  const guides = Array.from(commands.matchAll(/\[[\d.]+(?:\s+[\d.]+)+\]\s+\d+\s+d\b/g)).length
+  return { text, guides }
 }
 
 async function expectA4(download: Download, filename: string, pageCount: number) {
@@ -119,18 +163,40 @@ async function expectA4(download: Download, filename: string, pageCount: number)
     expect(pdfPage.getWidth()).toBeCloseTo(595.28, 1)
     expect(pdfPage.getHeight()).toBeCloseTo(841.89, 1)
   }
-  return pdf.getPages().map(pageText)
+  return pdf.getPages().map(pageContents)
+}
+
+async function selectProductsDialog(page: Page) {
+  await page.goto(productListPath)
+  await page.getByText('Más acciones', { exact: true }).click()
+  await page.getByRole('button', { name: 'Impresión para góndola', exact: true }).click()
+  return page.getByRole('dialog', { name: 'Impresión para góndola' })
+}
+
+async function downloadPdf(page: Page, dialog: Locator) {
+  const button = dialog.getByRole('button', { name: 'Descargar PDF', exact: true })
+  await expect(button).toBeEnabled()
+  const download = page.waitForEvent('download')
+  await button.click()
+  return download
+}
+
+async function expectPreviewPage(dialog: Locator, current: number, total: number) {
+  const canvas = dialog.getByRole('img', { name: `Vista previa A4, página ${current} de ${total}`, exact: true })
+  await expect(canvas).toBeVisible()
+  await expect.poll(() => canvas.evaluate(node => {
+    if (!(node instanceof HTMLCanvasElement) || !node.width || !node.height) return false
+    const pixels = node.getContext('2d')?.getImageData(0, 0, node.width, node.height).data
+    return pixels?.some((value, offset) => offset % 4 === 0 && value < 128 && pixels[offset + 3]! > 128) ?? false
+  })).toBe(true)
 }
 
 test.describe('shelf sign PDFs', () => {
-  test.skip(Boolean(process.env.E2E_BASE_URL) || process.env.E2E_LIVE === '1', 'The admin catalog is entirely mocked in this suite.')
+  test.skip(!productionSmoke && (Boolean(process.env.E2E_BASE_URL) || process.env.E2E_LIVE === '1'), 'The admin catalog is entirely mocked in this suite.')
 
   test('filters real promotion types and keeps selection across pages of the list', async ({ page }) => {
     const requests = await adminFixture(page)
-    await page.goto('/admin/catalogo/productos')
-    await page.getByText('Más acciones', { exact: true }).click()
-    await page.getByRole('button', { name: 'Impresión para góndola', exact: true }).click()
-    const dialog = page.getByRole('dialog', { name: 'Impresión para góndola' })
+    const dialog = await selectProductsDialog(page)
     const checkbox = (row: { name: string; code: string }) => dialog.getByRole('checkbox', { name: `Seleccionar ${row.name} (${row.code})`, exact: true })
     const normalProduct = checkbox(sugar)
     const offers = dialog.getByRole('checkbox', { name: 'Solo ofertas' })
@@ -146,12 +212,10 @@ test.describe('shelf sign PDFs', () => {
     await expect(checkbox(yerba)).toBeVisible()
     await expect(normalProduct).not.toBeVisible()
     await dialog.getByRole('button', { name: 'Seleccionar todos los resultados' }).click()
-    const offersDownload = page.waitForEvent('download')
-    await dialog.getByRole('button', { name: 'Descargar PDF' }).click()
-    const [offersPage] = await expectA4(await offersDownload, `carteles-gondola-${slug}.pdf`, 1)
-    expect(offersPage).toContain('Aceite Cañuelas')
-    expect(offersPage).toContain('Yerba mate')
-    expect(offersPage).not.toContain('Azúcar')
+    const [offersPage] = await expectA4(await downloadPdf(page, dialog), `carteles-gondola-${slug}.pdf`, 1)
+    expect(offersPage?.text).toContain('Aceite Cañuelas')
+    expect(offersPage?.text).toContain('Yerba mate')
+    expect(offersPage?.text).not.toContain('Azúcar')
 
     await dialog.getByRole('button', { name: 'Limpiar selección' }).click()
     await offers.uncheck()
@@ -161,34 +225,70 @@ test.describe('shelf sign PDFs', () => {
     for (let pageIndex = 0; pageIndex < products.length && !await checkbox(yerba).isVisible(); pageIndex++) await next.click()
     await checkbox(yerba).check()
 
-    const batchDownload = page.waitForEvent('download')
-    await dialog.getByRole('button', { name: 'Descargar PDF' }).click()
-    const [first, last] = await expectA4(await batchDownload, `carteles-gondola-${slug}.pdf`, 2)
-    expect(first).toContain('Aceite Cañuelas')
-    expect(first).toContain('3.500,00')
-    expect(first).toContain('3.330,00')
-    expect(first).toContain('Desde 3 unidades')
-    expect(first).toMatch(/por unidad/i)
-    expect(first).toContain('Azúcar común')
-    expect(first).toContain('1.400,00')
-    expect(last).toContain('Yerba mate')
-    expect(last).toContain('11.500,00')
-    expect(last).toContain('2 unidades')
-    expect(requests.exportReads.map(ids => [...ids].sort())).toEqual([[oil.id, yerba.id], [oil.id, sugar.id, yerba.id]])
+    const [first, last] = await expectA4(await downloadPdf(page, dialog), `carteles-gondola-${slug}.pdf`, 2)
+    expect(first?.text).toContain('Aceite Cañuelas')
+    expect(first?.text).toContain('3.500,00')
+    expect(first?.text).toContain('3.330,00')
+    expect(first?.text).toContain('Desde 3 unidades')
+    expect(first?.text).toMatch(/por unidad/i)
+    expect(first?.text).toContain('Azúcar común')
+    expect(first?.text).toContain('1.400,00')
+    expect(last?.text).toContain('Yerba mate')
+    expect(last?.text).toContain('11.500,00')
+    expect(last?.text).toContain('2 unidades')
+    expect(requests.exportReads.map(ids => [...ids].sort())).toEqual(expect.arrayContaining([[oil.id, yerba.id], [oil.id, sugar.id, yerba.id]]))
     expect(requests.unexpected).toEqual([])
   })
 
-  test('downloads one printable sign directly from the saved product', async ({ page }) => {
+  test('previews and downloads all three layouts without changing the selection', async ({ page }) => {
+    const requests = await adminFixture(page, [oil, sugar, yerba, cookies, tomato])
+    const dialog = await selectProductsDialog(page)
+    const density = dialog.getByRole('combobox', { name: 'Productos por hoja' })
+    await expect(density).toHaveValue('2')
+    await expect(dialog.getByRole('button', { name: 'Descargar PDF', exact: true })).toBeDisabled()
+    await dialog.getByRole('button', { name: 'Seleccionar todos los resultados' }).click()
+
+    for (const perPage of [2, 3, 4]) {
+      await density.selectOption(String(perPage))
+      const signs = [oil, sugar, cookies, tomato, yerba]
+      const total = Math.ceil(signs.length / perPage)
+      await expect(dialog.getByText(`5 productos seleccionados · ${total} hojas A4`, { exact: true })).toBeVisible()
+      await expectPreviewPage(dialog, 1, total)
+      const next = dialog.getByRole('button', { name: 'Página siguiente', exact: true })
+      await next.click()
+      await expectPreviewPage(dialog, 2, total)
+      await expect(next).toBeEnabled({ enabled: total > 2 })
+      await dialog.getByRole('button', { name: 'Página anterior', exact: true }).click()
+      await expectPreviewPage(dialog, 1, total)
+
+      const pages = await expectA4(await downloadPdf(page, dialog), `carteles-gondola-${slug}.pdf`, total)
+      for (const [index, actual] of pages.entries()) {
+        const expected = signs.slice(index * perPage, (index + 1) * perPage)
+        expect(actual.guides).toBe(expected.length)
+        for (const sign of expected) expect(actual.text).toContain(sign.name)
+      }
+      expect(pages[0]?.text).toContain('3.500,00')
+      expect(pages[0]?.text).toContain('3.330,00')
+      expect(pages[0]?.text).toContain('Desde 3 unidades')
+      expect(pages.at(-1)?.text).toContain('11.500,00')
+    }
+    expect(requests.unexpected).toEqual([])
+  })
+
+  test('previews and downloads one sign directly from the saved product', async ({ page }) => {
     const requests = await adminFixture(page)
     await page.goto(`/admin/catalogo/productos/${oil.id}`)
-    const download = page.waitForEvent('download')
     await page.getByRole('button', { name: 'Descargar cartel de góndola' }).click()
-    const [sign] = await expectA4(await download, `cartel-gondola-${slug}.pdf`, 1)
-    expect(sign).toContain('Aceite Cañuelas')
-    expect(sign).toContain('3.500,00')
-    expect(sign).toContain('3.330,00')
-    expect(sign).toContain('Desde 3 unidades')
-    expect(requests.exportReads).toEqual([[oil.id]])
+    const dialog = page.getByRole('dialog', { name: 'Impresión para góndola' })
+    await dialog.getByRole('combobox', { name: 'Productos por hoja' }).selectOption('4')
+    await expectPreviewPage(dialog, 1, 1)
+    const [sign] = await expectA4(await downloadPdf(page, dialog), `cartel-gondola-${slug}.pdf`, 1)
+    expect(sign?.text).toContain('Aceite Cañuelas')
+    expect(sign?.text).toContain('3.500,00')
+    expect(sign?.text).toContain('3.330,00')
+    expect(sign?.text).toContain('Desde 3 unidades')
+    expect(sign?.guides).toBe(1)
+    expect(requests.exportReads).toContainEqual([oil.id])
     expect(requests.unexpected).toEqual([])
   })
 })
