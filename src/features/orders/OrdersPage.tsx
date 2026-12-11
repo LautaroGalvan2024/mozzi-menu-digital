@@ -1,6 +1,6 @@
 import { AdminOrderStatus } from './CommerceOrderStatus'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { Download, Eye, Search } from 'lucide-react'
+import { ClipboardList, Download, Eye, Search } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useLocation, useSearchParams } from 'react-router'
 import { z } from 'zod'
@@ -26,9 +26,24 @@ import { OrderAcceptAction } from './OrderAcceptAction'
 import { acceptanceOrder, useOrderUpdates } from './orderAcceptance'
 import { orderCommercialReport } from './inventoryOrder'
 import { activeOrderDatePreset, orderDatePresetLabels, orderDatePresets, parseOrderListFilters, reservationAgeInDays, reservationReviewCutoff, RESERVATION_REVIEW_HOURS } from './orderFilters'
+import { useSharedPreparationQueue, type PreparationSummary } from './shared-order-preparation'
 import './order-workspace.css'
 
 const PAGE_SIZE = 25
+const isReadyToPrepare = (order: AdminOrderRow) => order.channel === 'store' && order.status === 'accepted'
+
+function PreparationQueueStatus({ summary }: { summary: PreparationSummary | undefined }) {
+  if (!summary?.total) return null
+  if (summary.shortages) return <p className="mt-1 text-xs font-semibold text-amber-800">{summary.shortages} {summary.shortages === 1 ? 'faltante' : 'faltantes'} · Revisar</p>
+  return <p className="mt-1 text-xs text-stone-600">{summary.prepared === summary.total ? 'Lista preparada' : `${summary.prepared} de ${summary.total} líneas preparadas`}</p>
+}
+
+function PrepareOrderLink({ order, detailState }: { order: AdminOrderRow; detailState: { ordersReturnTo: string } }) {
+  if (!isReadyToPrepare(order)) return null
+  return <Link className="button-secondary min-h-11" to={`/admin/pedidos/${order.id}#preparacion`} state={detailState} aria-label={`Preparar ${order.display_number}`}>
+    <ClipboardList className="h-4 w-4" aria-hidden />Preparar
+  </Link>
+}
 
 export function orderDateRangeError(from: string, to: string) {
   if (!from || !to || from <= to) return null
@@ -142,6 +157,8 @@ export function OrdersPage() {
       return { rows: z.array(adminOrderSchema).parse(data), count: count ?? 0 }
     },
   })
+  const preparationIds = dateError || query.isPlaceholderData ? [] : (query.data?.rows ?? []).filter(isReadyToPrepare).map(order => order.id).sort()
+  const preparation = useSharedPreparationQueue(restaurantId, preparationIds)
 
   if (!scope.selected) return <ErrorPanel>Falta seleccionar un comercio.</ErrorPanel>
   if (restaurant.error || query.error) {
@@ -154,6 +171,7 @@ export function OrdersPage() {
   </>
   const rows = dateError ? [] : (query.data?.rows ?? [])
   const businessName = restaurant.data?.trade_name || restaurant.data?.name || scope.selected.name
+  const preparationByOrder = new Map(!preparation.isError && preparation.data?.enabled ? preparation.data.orders.map(entry => [entry.orderId, entry]) : [])
 
   async function exportCsv() {
     if (!scope.selected || !restaurant.data || dateError) return
@@ -383,11 +401,11 @@ export function OrdersPage() {
                   <tr key={row.id}>
                     <td className="order-row-id font-display font-bold text-stone-950"><span>{row.display_number}</span>{row.seller_name ? <small className="block break-words font-normal text-stone-500">{row.seller_name}</small> : null}</td>
                     <td><strong className="block text-stone-900">{row.customer_name}</strong><small className="text-stone-500">{row.customer_phone}</small></td>
-                    <td><AdminOrderStatus order={row} />{reservationAgeLabel(row) ? <small className="mt-1 block text-amber-800">{reservationAgeLabel(row)}</small> : null}{row.replaces_order_id?<small className="mt-1 block text-stone-500">Pedido de reemplazo</small>:null}</td>
+                    <td><AdminOrderStatus order={row} /><PreparationQueueStatus summary={preparationByOrder.get(row.id)} />{reservationAgeLabel(row) ? <small className="mt-1 block text-amber-800">{reservationAgeLabel(row)}</small> : null}{row.replaces_order_id?<small className="mt-1 block text-stone-500">Pedido de reemplazo</small>:null}</td>
                     <td className="text-stone-600">{row.fulfillment_type === 'delivery' ? 'Envío' : 'Retiro'}{row.estimated_delivery_date ? <small className="block">{formatDeliveryDate(row.estimated_delivery_date)} · estimada</small> : null}</td>
                     <td className="whitespace-nowrap text-right font-bold tabular-nums text-stone-950">{formatMoney(row.total_cents, row.currency_code)}</td>
                     <td className="text-stone-500"><time dateTime={row.created_at}>{new Date(row.created_at).toLocaleString('es-AR')}</time></td>
-                    <td><div className="order-row-actions"><OrderAcceptAction order={acceptanceOrder(row)} /><OrderWhatsAppAction order={row} businessName={businessName} /><Link className="icon-button" to={`/admin/pedidos/${row.id}`} state={detailState} aria-label={`Ver ${row.display_number}`}><Eye className="h-4 w-4" aria-hidden /></Link></div></td>
+                    <td><div className="order-row-actions"><OrderAcceptAction order={acceptanceOrder(row)} /><PrepareOrderLink order={row} detailState={detailState} /><OrderWhatsAppAction order={row} businessName={businessName} /><Link className="icon-button" to={`/admin/pedidos/${row.id}`} state={detailState} aria-label={`Ver ${row.display_number}`}><Eye className="h-4 w-4" aria-hidden /></Link></div></td>
                   </tr>
                 ))}
               </tbody>
@@ -405,6 +423,7 @@ export function OrdersPage() {
                   <strong className="text-right tabular-nums text-stone-950">{formatMoney(row.total_cents, row.currency_code)}</strong>
                 </div>
                 <AdminOrderStatus order={row} />
+                <PreparationQueueStatus summary={preparationByOrder.get(row.id)} />
                 {reservationAgeLabel(row) ? <p className="text-xs text-amber-800">{reservationAgeLabel(row)}</p> : null}
                 <div className="order-card-customer">
                   {row.replaces_order_id?<p className="mb-1 text-xs text-amber-800">Pedido de reemplazo · misma operación comercial</p>:null}
@@ -418,7 +437,7 @@ export function OrdersPage() {
                   <time className="text-xs text-stone-600" dateTime={row.created_at}>{new Date(row.created_at).toLocaleString('es-AR')}</time>
                 </div>
                 </Link>
-                <div className="mt-3 flex flex-wrap items-start justify-end gap-2"><OrderAcceptAction order={acceptanceOrder(row)} /><OrderWhatsAppAction order={row} businessName={businessName} showLabel /></div>
+                <div className="mt-3 flex flex-wrap items-start justify-end gap-2"><OrderAcceptAction order={acceptanceOrder(row)} /><PrepareOrderLink order={row} detailState={detailState} /><OrderWhatsAppAction order={row} businessName={businessName} showLabel /></div>
               </article>
             ))}
           </div>

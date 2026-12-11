@@ -2059,6 +2059,22 @@ export type Database = {
         Args: { p_group: string; p_offset: number; p_restaurant_id: string }
         Returns: Json
       }
+      get_shared_order_preparation: {
+        Args: { p_order_id: string; p_restaurant_id: string }
+        Returns: Json
+      }
+      get_shared_order_preparation_queue: {
+        Args: { p_order_ids: string[]; p_restaurant_id: string }
+        Returns: Json
+      }
+      get_store_operations_report: {
+        Args: { p_from: string; p_restaurant_id: string; p_to: string }
+        Returns: Json
+      }
+      get_store_operations_attention: {
+        Args: { p_restaurant_id: string }
+        Returns: Json
+      }
       get_stage_one_features: { Args: { p_restaurant_id: string }; Returns: Json }
       get_store_repeat_enabled: { Args: { p_restaurant_slug: string }; Returns: boolean }
       get_store_repeat_order: {
@@ -2160,6 +2176,16 @@ export type Database = {
           p_regular: Json
           p_restaurant_id: string
           p_special: Json
+        }
+        Returns: Json
+      }
+      set_shared_order_preparation_item: {
+        Args: {
+          p_expected_revision: number
+          p_order_id: string
+          p_order_item_id: string
+          p_restaurant_id: string
+          p_state: string
         }
         Returns: Json
       }

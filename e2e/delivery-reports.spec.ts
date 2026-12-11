@@ -1,8 +1,13 @@
 import { expect, test } from '@playwright/test'
-import { firstCommerce, pending, reportsFixture, secondCommerce } from './delivery-reports-fixture'
+import { firstCommerce, pending, reportsAppOrigin, reportsBackend, reportsFixture, reportsProductionSmoke, secondCommerce } from './delivery-reports-fixture'
+
+if (reportsProductionSmoke && (process.env.E2E_BASE_URL !== reportsAppOrigin || process.env.E2E_LIVE === '1')) {
+  throw new Error('Reports smoke only permits the canonical deployed frontend and synthetic data.')
+}
+if (reportsProductionSmoke) test.use({ serviceWorkers: 'block' })
 
 test.describe('Reportes de entregas', () => {
-  test.skip(Boolean(process.env.E2E_BASE_URL) || process.env.E2E_LIVE === '1', 'Usa un servidor local y datos ficticios en e2e.invalid.')
+  test.skip(!reportsProductionSmoke && (Boolean(process.env.E2E_BASE_URL) || process.env.E2E_LIVE === '1'), 'Usa datos ficticios con salida restringida.')
   test.use({ timezoneId: 'UTC' })
 
   for (const viewport of [{ name: 'desktop', width: 1440, height: 1040 }, { name: 'mobile', width: 390, height: 844 }]) {
@@ -112,7 +117,7 @@ test.describe('Reportes de entregas', () => {
       ...pending, id: `48000000-0000-4000-8000-${String(i + 1).padStart(12, '0')}`,
       number: 'P-' + (i + 1), customer: 'Cliente de prueba ' + (i + 1), estimatedDate: null,
     }))
-    await page.route('https://e2e.invalid/rest/v1/rpc/get_delivery_attention', route => {
+    await page.route(`${reportsBackend}/rest/v1/rpc/get_delivery_attention`, route => {
       const args = route.request().postDataJSON()
       if (args.p_group !== 'undated') return route.fallback()
       expect(args.p_restaurant_id).toBe(firstCommerce)
@@ -142,7 +147,7 @@ test.describe('Reportes de entregas', () => {
 
   test('muestra importes por moneda y conserva la cantidad total de entregas', async ({ page }) => {
     await reportsFixture(page)
-    await page.route('https://e2e.invalid/rest/v1/rpc/get_delivery_report', route => route.fulfill({ json: {
+    await page.route(`${reportsBackend}/rest/v1/rpc/get_delivery_report`, route => route.fulfill({ json: {
       from: '2026-12-01', to: '2026-12-07', previousFrom: '2026-11-24', previousTo: '2026-11-30',
       timezone: 'America/Argentina/Cordoba', bucket: 'day',
       current: { deliveries: 3, amounts: [
@@ -165,7 +170,7 @@ test.describe('Reportes de entregas', () => {
 
   test('un error de lectura del período conserva la lista de coordinación y permite reintentar', async ({ page }) => {
     const state = await reportsFixture(page)
-    const endpoint = 'https://e2e.invalid/rest/v1/rpc/get_delivery_report'
+    const endpoint = `${reportsBackend}/rest/v1/rpc/get_delivery_report`
     await page.route(endpoint, route => route.fulfill({ status: 403, json: { code: '42501', message: 'DELIVERY_REPORT_FORBIDDEN' } }))
     await page.goto('/admin/reportes')
     await expect(page.getByRole('alert')).toContainText('No se pudieron cargar las entregas')
@@ -173,6 +178,31 @@ test.describe('Reportes de entregas', () => {
     await page.unroute(endpoint)
     await page.getByRole('button', { name: /reintentar/i }).click()
     await expect(page.getByText('Yerba mate', { exact: true })).toBeVisible()
+    expect(state.unexpected).toEqual([])
+    expect(state.failures).toEqual([])
+  })
+
+  test('separa tiempos, cobros comprobados y pendientes actuales por zona', async ({ page }) => {
+    const state = await reportsFixture(page)
+    await page.goto('/admin/reportes')
+    const operations = page.getByRole('region', { name: 'Operación de la tienda' })
+    await expect(operations.getByText('20 min', { exact: true })).toBeVisible()
+    await expect(operations.getByText('2 h', { exact: true })).toBeVisible()
+    await expect(operations).toContainText('5 de 6 casos con tiempos válidos')
+    await expect(operations).toContainText('3 de 4 casos con tiempos válidos')
+    await expect(operations).toContainText(/ARS.*12\.340,00/)
+    await expect(operations).toContainText(/USD.*0,00/)
+    await expect(operations).toContainText('CLP · No aplica')
+    await expect(operations).toContainText('EUR · Sin registro')
+    const coordination = page.getByRole('region', { name: 'Entregas pendientes por zona' })
+    await expect(coordination).toContainText('Zona Norte · 3 pedidos')
+    await expect(coordination).toContainText('2 con estimación · 1 sin estimación')
+    await expect(coordination).toContainText('Fecha acordada no registrada')
+    await expect(coordination).not.toContainText(pending.customer)
+    const shortages = page.getByRole('region', { name: 'Faltantes registrados en preparación' })
+    await expect(shortages).toContainText('Yerba de prueba · YER-FALTA')
+    await expect(page.getByText(/1\/3 preparados.*1 con faltante/)).toBeVisible()
+    await expect(page.getByRole('link', { name: 'Exportar CSV desde Pedidos' })).toHaveAttribute('href', '/admin/pedidos')
     expect(state.unexpected).toEqual([])
     expect(state.failures).toEqual([])
   })

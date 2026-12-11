@@ -216,7 +216,7 @@ export function OrderDetailPage() {
     </section>
     <div className="order-detail-content">
       <aside className="order-detail-context" aria-label="Cliente y seguimiento">
-        <section className="form-card">
+        <section id="cliente-entrega" className="form-card scroll-mt-20">
           <div className="order-detail-card-heading"><h2 className="form-card-title">Cliente y entrega</h2><OrderWhatsAppAction order={order} businessName={scope.selected?.name ?? ''} showLabel /></div>
           <dl className="order-detail-summary text-sm">
             <Info label="Cliente" value={order.customer_name} />
@@ -238,6 +238,7 @@ export function OrderDetailPage() {
         </section>
         {order.status === 'accepted' ? <section className="form-card">
           <h2 className="form-card-title">Acciones operativas</h2>
+          {order.channel === 'store' ? <p className="mt-3 text-sm text-stone-600">Revisá los faltantes con el cliente durante la preparación.</p> : null}
           <p className="mt-3 text-sm">Confirmá la {order.fulfillment_type === 'delivery' ? 'recepción del cliente' : 'entrega durante el retiro'} cuando haya recibido todo el pedido.{order.inventory_tracked?' Se descontará la existencia física reservada.':''} No confirma el cobro.</p>
           <label className="mt-4 flex items-start gap-3 text-sm"><input type="checkbox" checked={received} disabled={busy} onChange={(event)=>setReceived(event.target.checked)}/>Confirmo que el cliente {order.fulfillment_type==='delivery'?'recibió':'retiró'} todo el pedido.</label>
           <div className="mt-4 flex flex-col gap-3 sm:flex-row">
@@ -273,7 +274,7 @@ export function OrderDetailPage() {
         </details>
       </aside>
       <div className="order-detail-primary">
-        {order.channel === 'store' && order.status === 'accepted' ? <OrderPreparation key={order.id} restaurantId={order.restaurant_id} orderId={order.id} orderNumber={order.display_number} items={items} options={options} /> : null}
+        {order.channel === 'store' && order.status === 'accepted' ? <OrderPreparation key={`${order.restaurant_id}:${order.id}`} restaurantId={order.restaurant_id} orderId={order.id} orderNumber={order.display_number} items={items} options={options} initiallyOpen={location.hash === '#preparacion'} /> : null}
         <section className="form-card">
           <h2 className="form-card-title">Productos</h2>
           <div className="mt-3 divide-y divide-stone-200">

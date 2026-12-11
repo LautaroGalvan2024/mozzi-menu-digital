@@ -60,6 +60,8 @@ async function adminFixture(page: Page, options: { inventoryCounting?: boolean; 
     else if (request.method() === 'GET' && path === '/rest/v1/restaurant_members') body = [{ id: '26000000-0000-4000-8000-000000000001', restaurant_id: restaurantId, role: 'restaurant_admin', status: 'active', restaurants: restaurant }]
     else if (request.method() === 'POST' && path === '/rest/v1/rpc/get_actor_authorization') body = { userId, isSuperAdmin: false, aal: 'aal1', memberships: [{ restaurantId, role: 'restaurant_admin', status: 'active' }] }
     else if (request.method() === 'POST' && path === '/rest/v1/rpc/get_stage_one_features') body = disabledStageOneFeatures
+    else if (request.method() === 'POST' && path === '/rest/v1/rpc/get_shared_order_preparation') body = { enabled: false, items: [] }
+    else if (request.method() === 'POST' && path === '/rest/v1/rpc/get_shared_order_preparation_queue') body = { enabled: false, orders: [] }
     else if (request.method() === 'GET' && path === '/rest/v1/restaurants') body = restaurant
     else if (request.method() === 'GET' && path === '/rest/v1/orders') {
       const id = new URL(request.url()).searchParams.get('id')?.replace(/^eq\./, '')

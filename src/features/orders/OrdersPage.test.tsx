@@ -8,12 +8,13 @@ const mocks = vi.hoisted(() => ({
   from: vi.fn(),
   removeChannel: vi.fn(),
   rpc: vi.fn(),
+  preparationQueue: vi.fn((_args: unknown) => ({ abortSignal: () => Promise.resolve({ data: { enabled: false, orders: [] }, error: null }) })),
 }))
 
 vi.mock('../../lib/supabase/client', () => ({
   supabase: {
     from: mocks.from,
-    rpc: mocks.rpc,
+    rpc: (name: string, args: unknown) => name === 'get_shared_order_preparation_queue' ? mocks.preparationQueue(args) : mocks.rpc(name, args),
     channel: () => ({
       on() { return this },
       subscribe() { return this },
@@ -288,6 +289,7 @@ describe('order date range', () => {
     expect(calls).toContainEqual(['order', 'accepted_at', { ascending: true }])
     expect(calls).toContainEqual(['range', 0, 24])
     expect(calls.some(([, column]) => column === 'created_at')).toBe(false)
+    expect(mocks.preparationQueue).toHaveBeenCalledWith({ p_restaurant_id: order.restaurant_id, p_order_ids: [order.id] })
     expect(mocks.rpc).not.toHaveBeenCalled()
 
     fireEvent.click(screen.getByRole('button', { name: 'Reservas para revisar' }))

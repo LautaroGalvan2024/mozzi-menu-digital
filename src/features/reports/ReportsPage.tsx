@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { ArrowDown, CalendarDays, Clock3, PackageCheck, ReceiptText, Wallet } from 'lucide-react'
-import { useSearchParams } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 import { AdminLoading, InlineFeedback } from '../../components/AdminFeedback'
 import { AdminMetric } from '../../components/AdminMetric'
 import { ErrorPanel } from '../../components/Feedback'
@@ -13,7 +13,7 @@ import { useRestaurant, type RestaurantRow } from '../restaurants/useRestaurant'
 import { AmountChart, ProductRanking } from './ReportCharts'
 import { DeliveryAttention } from './DeliveryAttention'
 import {
-  averageCents, changeLabel, formatRange, previousRange, rangeError, useDeliveryReport,
+  averageCents, changeLabel, formatDuration, formatRange, previousRange, rangeError, useDeliveryReport, useStoreOperationsReport,
   type DateRange, type DeliveryReport,
 } from './reportData'
 import './reports.css'
@@ -84,6 +84,46 @@ function Summary({ report, restaurant }: { report: DeliveryReport; restaurant: R
   </>
 }
 
+function StoreOperationsSummary({ restaurant, range }: { restaurant: RestaurantRow; range: DateRange }) {
+  const query = useStoreOperationsReport(restaurant.id, range, restaurant.store_enabled)
+  const { locale } = restaurant
+  if (!restaurant.store_enabled) return null
+
+  const metrics = query.data ? [
+    { title: 'Tiempo hasta aceptar', details: 'Desde la creación hasta la aceptación.', value: query.data.acceptance },
+    { title: 'Tiempo hasta entregar', details: 'Desde la aceptación hasta la entrega.', value: query.data.delivery },
+  ] : []
+  return <section className="surface-card report-panel report-operations" aria-labelledby="report-operations-title">
+    <div className="report-panel-heading"><div>
+      <h2 id="report-operations-title">Operación de la tienda</h2>
+      <p>Promedios de pedidos aceptados o entregados durante el período elegido.</p>
+    </div></div>
+    {query.isPending ? <AdminLoading label="Cargando tiempos y cobros…" variant="list" /> :
+      query.isError || !query.data ? <InlineFeedback tone="error">No se pudieron cargar los tiempos y cobros. <button type="button" className="underline" onClick={() => void query.refetch()}>Reintentar</button></InlineFeedback> :
+        <>
+          <dl className="report-operation-metrics">
+            {metrics.map(({ title, details, value }) => <div key={title}>
+              <dt>{title}</dt>
+              <dd className="report-operation-value">{value.averageSeconds === null ? 'Sin tiempos comparables' : formatDuration(value.averageSeconds, locale)}</dd>
+              <dd>{details} {value.samples.toLocaleString(locale)} de {value.eligible.toLocaleString(locale)} casos con tiempos válidos.</dd>
+            </div>)}
+          </dl>
+          <h3 className="report-operation-title">Cobros registrados de pedidos entregados</h3>
+          <p className="report-criteria">Por fecha de entrega. Se cuentan los cobros en línea verificados. Los pagos manuales figuran sin registro cuando hay un importe por cobrar.</p>
+          {query.data.collection.length ? <ul className="report-operation-list">
+            {query.data.collection.map(row => {
+              const value = row.amountCents !== null ? formatMoney(row.amountCents, row.currency, locale) :
+                row.unrecorded > 0 ? 'Sin registro' : 'No aplica'
+              return <li key={row.currency}>
+                <strong>{row.currency} · {value}</strong>
+                <span>{row.recorded.toLocaleString(locale)} con cobro verificado · {row.unrecorded.toLocaleString(locale)} sin registro · {row.notApplicable.toLocaleString(locale)} sin importe por cobrar</span>
+              </li>
+            })}
+          </ul> : <p className="report-empty">No hay entregas vigentes de la tienda en este período.</p>}
+        </>}
+  </section>
+}
+
 function ReportWorkspace({ restaurant }: { restaurant: RestaurantRow }) {
   const [params, setParams] = useSearchParams()
   const [now, setNow] = useState(() => new Date())
@@ -105,7 +145,8 @@ function ReportWorkspace({ restaurant }: { restaurant: RestaurantRow }) {
   }
   return <div className="admin-reports">
     <PageHeader title="Reportes" description="Entregas, productos y pedidos por coordinar."
-      actions={<a className="button-secondary" href="#por-atender">Por atender<ArrowDown size={16} aria-hidden /></a>} />
+      actions={<><Link className="button-secondary" to="/admin/pedidos">Exportar CSV desde Pedidos</Link>
+        <a className="button-secondary" href="#por-atender">Por atender<ArrowDown size={16} aria-hidden /></a></>} />
     <FilterBar className="report-filters">
       <div className="report-filter-top">
         <div className="report-presets" role="group" aria-label="Período del reporte">
@@ -126,7 +167,8 @@ function ReportWorkspace({ restaurant }: { restaurant: RestaurantRow }) {
     {query.isPending ? <AdminLoading label="Cargando entregas del período…" /> :
       query.isError ? <InlineFeedback tone="error">No se pudieron cargar las entregas del período. <button className="underline" onClick={() => void query.refetch()}>Reintentar</button></InlineFeedback> :
         <Summary report={query.data} restaurant={restaurant} />}
-    <DeliveryAttention restaurantId={restaurant.id} stock={restaurant.inventory_mode === 'enforced'} locale={restaurant.locale} today={today} />
+    <StoreOperationsSummary restaurant={restaurant} range={range} />
+    <DeliveryAttention restaurantId={restaurant.id} store={restaurant.store_enabled} stock={restaurant.inventory_mode === 'enforced'} locale={restaurant.locale} today={today} />
   </div>
 }
 
