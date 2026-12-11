@@ -15,8 +15,8 @@ function result(): GeneratedOrder {
     whatsapp: { phone: '+5493492000000', message: 'Ana Pérez\n2 × Arroz\nTotal: $22', url: 'https://wa.me/5493492000000?text=Pedido' },
     clientEventToken: null, idempotentReplay: false, recoveryToken: 'r'.repeat(43), recoveryExpiresAt: new Date(Date.now() + 30 * 60_000).toISOString(), estimatedTotalCents: 2200 }
 }
-function page(state: GeneratedOrder | null = null) {
-  return render(<MemoryRouter initialEntries={[{ pathname: '/r/mozzi/pedido-generado', state }]}><Routes><Route path="/r/:restaurantSlug/pedido-generado" element={<OrderGeneratedPage />} /></Routes></MemoryRouter>)
+function page(state: GeneratedOrder | null = null, prefix = '/r') {
+  return render(<MemoryRouter initialEntries={[{ pathname: `${prefix}/mozzi/pedido-generado`, state }]}><Routes><Route path={`${prefix}/:restaurantSlug/pedido-generado`} element={<OrderGeneratedPage />} /></Routes></MemoryRouter>)
 }
 
 describe('temporary order confirmation recovery', () => {
@@ -77,5 +77,37 @@ describe('temporary order confirmation recovery', () => {
     await waitFor(() => expect(mocks.invoke).not.toHaveBeenCalled())
     expect(readOrderRecovery('mozzi')).toBeNull()
     expect(readOrderRecovery('otro-comercio')).not.toBeNull()
+  })
+
+  it('shows the actual store stage and leaves the WhatsApp message for the customer to send', async () => {
+    const user = userEvent.setup()
+    const clientEventToken = 'w'.repeat(43)
+    mocks.invoke.mockResolvedValueOnce({ data: { registered: true, alreadyAdvanced: false }, error: null })
+    page({ ...result(), clientEventToken }, '/t')
+
+    expect(await screen.findByText('Pedido generado')).toBeVisible()
+    expect(screen.getByText(/tocá Enviar para compartir tu pedido/)).toBeVisible()
+    expect(mocks.invoke).not.toHaveBeenCalled()
+    const whatsappWeb = screen.getByRole('link', { name: 'Abrir WhatsApp Web' })
+    await user.click(whatsappWeb)
+
+    expect(mocks.invoke).toHaveBeenCalledExactlyOnceWith('register-whatsapp-opened', { body: { actionId, clientEventToken } })
+    expect(await screen.findByText('WhatsApp abierto')).toBeVisible()
+    expect(screen.getByText(/Está pendiente de que el comercio lo acepte/)).toBeVisible()
+    expect(screen.queryByText('Pedido aceptado')).not.toBeInTheDocument()
+    expect(whatsappWeb).toHaveAttribute('target', '_blank')
+  })
+
+  it('identifies recovery of a store order accepted by the commerce', async () => {
+    const data = result()
+    saveOrderRecovery('mozzi', data, 'store')
+    mocks.invoke.mockResolvedValueOnce({ data: { ...data, order: { ...data.order, status: 'accepted' } }, error: null })
+    page(null, '/t')
+
+    expect(await screen.findByText('Pedido aceptado')).toBeVisible()
+    expect(screen.getByText('El comercio aceptó tu pedido.')).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Abrir WhatsApp' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Abrir WhatsApp Web' })).not.toBeInTheDocument()
+    expect(mocks.invoke).toHaveBeenCalledExactlyOnceWith('recover-order', { body: { actionId, recoveryToken: data.recoveryToken } })
   })
 })

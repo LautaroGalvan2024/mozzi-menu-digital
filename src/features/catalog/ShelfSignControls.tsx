@@ -1,8 +1,8 @@
 import { useQuery } from '@tanstack/react-query'
 import { Printer } from 'lucide-react'
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { downloadBlob } from '../../lib/download'
-import { formatMoney } from '../../lib/money'
+import { currentProductPrice, formatMoney } from '../../lib/money'
 import { queryKeys } from '../../lib/queryKeys'
 import { useDebouncedValue } from '../../lib/useDebouncedValue'
 import { usePromotionBoundary } from '../../lib/usePromotionBoundary'
@@ -20,6 +20,20 @@ const densities = [2, 3, 4, 6] as const
 
 function searchText(value: string) {
   return value.trim().normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase()
+}
+
+function priceValidUntil(products: readonly ShelfSignProduct[], now: number) {
+  let next = Infinity
+  for (const product of products) {
+    if (product.promotionalPriceCents === null || product.promotionalPriceCents === product.basePriceCents) continue
+    for (const date of [product.promotionStartsAt, product.promotionEndsAt]) {
+      const at = date === null ? NaN : Date.parse(date)
+      // The unit price also determines which thresholds and bundles apply to the sign.
+      if (at > now && at < next
+        && currentProductPrice(product, new Date(at - 1)) !== currentProductPrice(product, new Date(at))) next = at
+    }
+  }
+  return next
 }
 
 export function ShelfSignDownloadButton({ productId, restaurant }: { productId: string; restaurant: RestaurantRow }) {
@@ -51,6 +65,7 @@ export function ShelfSignSelectionDialog({ restaurant, initialSearch = '', onClo
   const [page, setPage] = useState(0)
   const [productsPerPage, setProductsPerPage] = useState<ShelfSignDensity>(6)
   const [previewedPdf, setPreviewedPdf] = useState<Blob | null>(null)
+  const [checkedPriceTime, setCheckedPriceTime] = useState(0)
   const request = useMemo(() => ({ ids: [...selection], productsPerPage }), [selection, productsPerPage])
   const settledRequest = useDebouncedValue(request, 180)
   const requestIsCurrent = request === settledRequest
@@ -70,12 +85,15 @@ export function ShelfSignSelectionDialog({ restaurant, initialSearch = '', onClo
         loadShelfSignProducts(restaurant.id, settledRequest.ids, signal),
         import('./shelf-sign-pdf'),
       ])
-      return createShelfSignsPdf(products, {
+      const now = new Date()
+      const validUntil = priceValidUntil(products, now.getTime())
+      const pdf = await createShelfSignsPdf(products, {
         tradeName: restaurant.trade_name,
         logoPath: restaurant.logo_path,
         currencyCode: restaurant.currency_code,
         locale: restaurant.locale,
-      }, undefined, signal, settledRequest.productsPerPage)
+      }, undefined, signal, settledRequest.productsPerPage, now)
+      return { pdf, products, validUntil, completedAt: Date.now() }
     },
   })
   const products = catalog.data ?? emptyProducts
@@ -99,8 +117,14 @@ export function ShelfSignSelectionDialog({ restaurant, initialSearch = '', onClo
   const visibleRows = filtered.slice(visiblePage * pageSize, (visiblePage + 1) * pageSize)
   const selectedCount = selection.size
   const sheetCount = Math.ceil(selectedCount / productsPerPage)
-  const pdf = requestIsCurrent ? pdfQuery.data : undefined
-  const readyPdf = pdf === previewedPdf ? pdf : undefined
+  const preview = requestIsCurrent ? pdfQuery.data : undefined
+  const previewPriceTime = usePromotionBoundary(preview?.products ?? emptyProducts)
+  const expired = Boolean(preview && preview.validUntil <= Math.max(previewPriceTime, preview.completedAt, checkedPriceTime))
+  const readyPdf = preview && !expired && preview.pdf === previewedPdf ? preview.pdf : undefined
+  const reviewPdf = useCallback((pdf: Blob) => {
+    setCheckedPriceTime(Date.now())
+    setPreviewedPdf(pdf)
+  }, [])
 
   useEffect(() => {
     const element = dialog.current
@@ -136,6 +160,17 @@ export function ShelfSignSelectionDialog({ restaurant, initialSearch = '', onClo
     link.rel = 'noopener noreferrer'
     link.click()
     window.setTimeout(() => URL.revokeObjectURL(url), 60_000)
+  }
+
+  function getReadyPdf() {
+    if (!readyPdf || !preview) return undefined
+    const now = Date.now()
+    if (preview.validUntil <= now) {
+      // On a sleeping tab the user action can arrive before the boundary timer.
+      setCheckedPriceTime(now)
+      return undefined
+    }
+    return readyPdf
   }
 
   return <dialog
@@ -197,7 +232,7 @@ export function ShelfSignSelectionDialog({ restaurant, initialSearch = '', onClo
             {selectedCount} {selectedCount === 1 ? 'producto seleccionado' : 'productos seleccionados'}
             {sheetCount > 0 ? ` · ${sheetCount} ${sheetCount === 1 ? 'hoja A4' : 'hojas A4'}` : ''}
           </p>
-          {pdf ? <ShelfSignPreview pdf={pdf} onReady={setPreviewedPdf} /> : <div className="shelf-sign-preview-placeholder">
+          {preview ? <ShelfSignPreview pdf={preview.pdf} onReady={reviewPdf} /> : <div className="shelf-sign-preview-placeholder">
             <h3>Vista previa A4</h3>
             {selectedCount === 0 ? <p>Seleccioná productos para ver los carteles.</p>
               : requestIsCurrent && pdfQuery.isError ? <p className="form-error" role="alert">
@@ -208,10 +243,22 @@ export function ShelfSignSelectionDialog({ restaurant, initialSearch = '', onClo
       </div>
     </div>
     <footer className="admin-confirm-actions">
+      {expired ? <div className="w-full">
+        <p className="form-error" role="alert">Cambió la vigencia de una oferta seleccionada. Actualizá y revisá la vista previa antes de imprimir o descargar.</p>
+        {pdfQuery.isError ? <p className="form-error" role="alert">No se pudo actualizar la vista previa. Volvé a intentar.</p> : null}
+      </div> : null}
+      {expired ? <button type="button" className="button-secondary" disabled={pdfQuery.isFetching}
+        onClick={() => { setPreviewedPdf(null); void pdfQuery.refetch() }}>
+        {pdfQuery.isFetching ? 'Actualizando vista previa…' : 'Actualizar vista previa'}
+      </button> : null}
       <button className="button-secondary" type="button" onClick={onClose}>Cerrar</button>
-      <button className="button-secondary" type="button" disabled={!readyPdf} onClick={() => { if (readyPdf) openForPrinting(readyPdf) }}>Abrir para imprimir</button>
+      <button className="button-secondary" type="button" disabled={!readyPdf} onClick={() => {
+        const pdf = getReadyPdf()
+        if (pdf) openForPrinting(pdf)
+      }}>Abrir para imprimir</button>
       <button className="button-primary" type="button" disabled={!readyPdf} onClick={() => {
-        if (readyPdf) downloadBlob(readyPdf, `${productId ? 'cartel-gondola' : 'carteles-gondola'}-${restaurant.slug}.pdf`)
+        const pdf = getReadyPdf()
+        if (pdf) downloadBlob(pdf, `${productId ? 'cartel-gondola' : 'carteles-gondola'}-${restaurant.slug}.pdf`)
       }}>
         <Printer className="h-4 w-4" aria-hidden />Descargar PDF
       </button>

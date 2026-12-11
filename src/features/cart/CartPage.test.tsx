@@ -35,7 +35,7 @@ function fixture(products: PublicProduct[] = [product]): PublicMenu {
   return { restaurant: { id: '30000000-0000-4000-8000-000000000001', slug: 'mozzi', name: 'Mozzi', tradeName: 'Mozzi', description: '', address: 'Calle Uno', city: 'Rafaela', timezone: 'America/Argentina/Cordoba', pickupEnabled: true, deliveryEnabled: false, isOpen: true, minimumOrderCents: 0, whatsappPhone: '+5493492123456', currencyCode: 'ARS', locale: 'es-AR', logoPath: null, coverPath: null, primaryColor: '#000000', secondaryColor: '#ffffff', defaultPreparationMinutes: 30, nextOpeningAt: null }, categories: [{ id: category, name: 'Platos', slug: 'platos', description: '', imagePath: null, sortOrder: 0, products }], paymentMethods: [], deliveryZones: [], businessHours: [], specialHours: [] }
 }
 let queryClient: QueryClient
-function app() { return <QueryClientProvider client={queryClient}><MemoryRouter initialEntries={['/r/mozzi/carrito']}><CartProvider><Routes><Route path="/r/:restaurantSlug/carrito" element={<CartPage />} /><Route path="/r/:restaurantSlug/checkout" element={<p>Checkout habilitado</p>} /></Routes></CartProvider></MemoryRouter></QueryClientProvider> }
+function app(prefix = '/r') { return <QueryClientProvider client={queryClient}><MemoryRouter initialEntries={[`${prefix}/mozzi/carrito`]}><CartProvider><Routes><Route path={`${prefix}/:restaurantSlug/carrito`} element={<CartPage />} /><Route path={`${prefix}/:restaurantSlug/checkout`} element={<p>Checkout habilitado</p>} /></Routes></CartProvider></MemoryRouter></QueryClientProvider> }
 function stored(): CartLine[] { return JSON.parse(localStorage.getItem('mozzi:cart:mozzi')!) }
 
 describe('cart validation and deliberate reconfiguration', () => {
@@ -161,5 +161,27 @@ describe('cart validation and deliberate reconfiguration', () => {
     expect(saved[0]).toMatchObject({ productId: blue.id, quantity: 3, notes: 'Para regalo', unitPriceCents: 1500 })
     expect(saved[0]?.productName).toContain('Azul')
     expect(stored()).toEqual([line])
+  })
+
+  it.each([
+    { count: 26, quantities: [1], message: 'Tenés 26 renglones y 26 unidades.' },
+    { count: 2, quantities: [1, 100], message: 'Tenés 2 renglones y 101 unidades.' },
+  ])('explains how to adjust a store cart past its limit ($message)', async ({ count, quantities, message }) => {
+    mocks.menu.restaurant.channel = 'store'
+    const lines = Array.from({ length: count }, (_, index) => ({
+      ...line,
+      key: crypto.randomUUID(),
+      notes: `Preparación ${index + 1}`,
+      quantity: quantities[index] ?? 1,
+    }))
+    localStorage.setItem('mozzi:cart:store:mozzi', JSON.stringify(lines))
+    render(app('/t'))
+
+    expect(await screen.findByText('Hasta 25 renglones y 100 unidades en total por pedido.')).toBeVisible()
+    expect(screen.getByText(new RegExp(message))).toHaveTextContent('Reducí cantidades o quitá renglones para continuar.')
+    expect(screen.getByRole('button', { name: 'Continuar' })).toBeDisabled()
+    await userEvent.click(screen.getAllByRole('button', { name: 'Quitar Arroz' })[0]!)
+    expect(await screen.findByRole('link', { name: 'Continuar' })).toBeVisible()
+    expect(screen.queryByText(new RegExp(message))).not.toBeInTheDocument()
   })
 })

@@ -12,6 +12,7 @@ import { ProductDialog } from '../public-menu/ProductDialog'
 import { usePublicMenu } from '../public-menu/usePublicMenu'
 import { useCart } from './CartProvider'
 import { validateCartLines } from './cartValidation'
+import { MAX_ORDER_LINES, MAX_ORDER_UNITS, orderLimitsText } from './cartOrderLimits'
 import { commercePath, useCommerceChannel } from '../../lib/commerce-channel'
 import { StorePurchaseSteps } from '../store/StorePurchaseSteps'
 import { MenuIdentity } from '../public-menu/MenuIdentity'
@@ -46,7 +47,8 @@ export function CartPage() {
   const issues = validateCartLines(cart.lines, products)
   const invalid = [...issues.values()].some(lineIssues => lineIssues.length > 0)
   const acceptsOrders = restaurant.acceptsOrders ?? restaurant.isOpen
-  const canContinue = !invalid && !menu.isFetching && !menu.refreshError && acceptsOrders && cart.subtotalCents >= restaurant.minimumOrderCents && cart.itemCount <= 100 && cart.lines.length <= 25
+  const exceedsLimits = cart.itemCount > MAX_ORDER_UNITS || cart.lines.length > MAX_ORDER_LINES
+  const canContinue = !invalid && !menu.isFetching && !menu.refreshError && acceptsOrders && cart.subtotalCents >= restaurant.minimumOrderCents && !exceedsLimits
   const editingVariants = editingGroup.data?.group.variants ?? []
   const dialogProduct = editingVariants.find(product => product.id === editingLine?.productId) ?? editingProduct
 
@@ -59,6 +61,7 @@ export function CartPage() {
     {channel === 'store' ? <StorePurchaseSteps slug={restaurant.slug} current={1} /> : null}
     <div className={`mt-5 ${channel === 'store' ? 'store-purchase-heading' : ''}`}><h1 className="font-display text-3xl font-bold tracking-tight sm:text-4xl">{channel === 'store' ? 'Tu carrito' : 'Tu pedido'}</h1>
     <p className="mt-2 text-sm leading-6 text-stone-600">{channel === 'store' ? 'Revisá los productos y cantidades. Antes de confirmar vas a ver la entrega, el pago y el total final.' : 'Revisá cantidades y observaciones. Los precios se actualizan con el menú y se validan nuevamente al confirmar.'}</p></div>
+    {channel === 'store' ? <p className="mt-2 text-sm leading-6 text-stone-600">{orderLimitsText}</p> : null}
     {cart.priceChanges?.length ? <p className="mt-3 rounded-xl bg-amber-50 p-3 text-sm text-amber-950" role="status">Cambió el precio de {cart.priceChanges.join(', ')}. Revisá los importes actualizados antes de confirmar.</p> : null}
     {menu.isFetching ? <p className="mt-3 text-sm" role="status">Actualizando precios y disponibilidad…</p> : null}
     {menu.refreshError ? <p className="form-error mt-3" role="alert">No pudimos actualizar el catálogo. <button type="button" className="underline" onClick={() => void menu.refresh()}>Volver a intentar</button></p> : null}
@@ -85,8 +88,12 @@ export function CartPage() {
         <h2 className="font-display text-xl font-bold">Resumen</h2><div className={`mt-5 flex justify-between text-sm ${channel === 'store' ? 'text-stone-600' : 'text-stone-300'}`}><span>Subtotal estimado</span><strong className={channel === 'store' ? 'text-stone-950' : 'text-white'}>{formatMoney(cart.subtotalCents, restaurant.currencyCode, restaurant.locale)}</strong></div>
         <p className={`mt-3 text-xs leading-5 ${channel === 'store' ? 'text-stone-600' : 'text-stone-300'}`}>El envío y los ajustes por medio de pago se muestran en el siguiente paso, antes de confirmar.</p>
         {invalid ? <p className="mt-4 rounded-xl bg-amber-300 p-3 text-xs font-semibold text-amber-950">Revisá los productos marcados antes de continuar. Conservamos tus notas y opciones.</p> : null}
-        {cart.subtotalCents < restaurant.minimumOrderCents ? <p className="mt-4 rounded-xl bg-amber-300 p-3 text-xs font-semibold text-amber-950">Faltan {formatMoney(restaurant.minimumOrderCents - cart.subtotalCents, restaurant.currencyCode, restaurant.locale)} para el mínimo del comercio.</p> : null}
-        {cart.itemCount > 100 || cart.lines.length > 25 ? <p className="mt-4 rounded-xl bg-red-200 p-3 text-xs font-semibold text-red-950">El pedido admite hasta 25 renglones y 100 unidades. Ajustá el carrito para continuar.</p> : null}
+        {channel === 'store' && restaurant.minimumOrderCents > 0 ? <div className="mt-4 text-sm leading-6 text-stone-700">
+          <p className="flex flex-wrap justify-between gap-x-2"><span>Mínimo de compra</span><strong className="text-stone-950">{formatMoney(restaurant.minimumOrderCents, restaurant.currencyCode, restaurant.locale)}</strong></p>
+          {cart.subtotalCents < restaurant.minimumOrderCents ? <p className="mt-2 rounded-xl bg-amber-300 p-3 font-semibold text-amber-950">Faltan {formatMoney(restaurant.minimumOrderCents - cart.subtotalCents, restaurant.currencyCode, restaurant.locale)} para alcanzar el mínimo.</p> : null}
+        </div> : null}
+        {channel === 'menu' && cart.subtotalCents < restaurant.minimumOrderCents ? <p className="mt-4 rounded-xl bg-amber-300 p-3 text-xs font-semibold text-amber-950">Faltan {formatMoney(restaurant.minimumOrderCents - cart.subtotalCents, restaurant.currencyCode, restaurant.locale)} para el mínimo del comercio.</p> : null}
+        {exceedsLimits ? <p className="mt-4 rounded-xl bg-red-200 p-3 text-xs font-semibold text-red-950" role={channel === 'store' ? 'status' : undefined}>{channel === 'store' ? `Tenés ${cart.lines.length} ${cart.lines.length === 1 ? 'renglón' : 'renglones'} y ${cart.itemCount} unidades. Reducí cantidades o quitá renglones para continuar.` : 'El pedido admite hasta 25 renglones y 100 unidades. Ajustá el carrito para continuar.'}</p> : null}
         {canContinue ? <Link className={channel === 'store' ? 'store-primary-action mt-5' : 'menu-primary-action mt-5'} to={commercePath(restaurant.slug, channel, '/checkout')}>Continuar</Link> : <button type="button" disabled className={channel === 'store' ? 'store-primary-action mt-5' : 'menu-primary-action mt-5'}>Continuar</button>}
         {!acceptsOrders ? <p className={`mt-3 text-center text-xs ${channel === 'store' ? 'text-amber-800' : 'text-amber-300'}`}>{channel === 'store' ? 'La tienda no recibe compras en este momento.' : 'El comercio está cerrado.'} Podés conservar el carrito para más tarde.</p> : null}
       </aside>

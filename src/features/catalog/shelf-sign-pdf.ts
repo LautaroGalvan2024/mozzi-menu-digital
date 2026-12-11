@@ -185,10 +185,10 @@ export async function createShelfSignsPdf(
   products: readonly ShelfSignProduct[], merchant: ShelfSignMerchant,
   onProgress?: (current: number, total: number) => void, signal?: AbortSignal,
   productsPerPage: ShelfSignDensity = 6,
+  now = new Date(),
 ): Promise<Blob> {
   signal?.throwIfAborted()
   if (!products.length) throw new Error('Seleccioná al menos un producto para imprimir.')
-  const now = new Date()
   const pdf = await PDFDocument.create()
   pdf.catalog.getOrCreateViewerPreferences().setPrintScaling(PrintScaling.None)
   pdf.setTitle(`Carteles de góndola - ${merchant.tradeName}`)
