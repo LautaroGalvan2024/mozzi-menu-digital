@@ -1,7 +1,7 @@
 import { commercePath, useCommerceChannel, type CommerceChannel } from '../../lib/commerce-channel'
 import { CheckCircle2, Clipboard, ExternalLink } from 'lucide-react'
 import { QueryClientContext } from '@tanstack/react-query'
-import { useCallback, useContext, useEffect, useRef, useState, type CSSProperties } from 'react'
+import { lazy, Suspense, useCallback, useContext, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router'
 import { ErrorPanel, LoadingScreen } from '../../components/Feedback'
 import { formatMoney } from '../../lib/money'
@@ -31,6 +31,8 @@ const storeWhatsappStages = {
     help: 'El comercio aceptó tu pedido.',
   },
 }
+
+const RepeatOrderPanel = lazy(() => import('./RepeatOrderPanel'))
 
 export function OrderGeneratedPage() {
   const { restaurantSlug = '' } = useParams()
@@ -153,6 +155,13 @@ function OrderConfirmation({ slug, channel }: { slug: string; channel: CommerceC
       {openingError ? <p className="form-error" role="alert">No pudimos abrir WhatsApp. Podés reintentar, usar WhatsApp Web o copiar el mensaje.</p> : null}</div>
     </>}
     <div className="mt-5 grid gap-3">
+      {queryClient && channel === 'store' && orderResult.recoveryToken && orderResult.recoveryExpiresAt ? (
+        <Suspense fallback={null}>
+          <RepeatOrderPanel key={orderResult.order.actionId} slug={slug} access={{
+            actionId: orderResult.order.actionId, recoveryToken: orderResult.recoveryToken, expiresAt: orderResult.recoveryExpiresAt,
+          }} />
+        </Suspense>
+      ) : null}
       <p className="text-xs text-stone-500">{recoverable ? 'Podés recuperar esta confirmación en este dispositivo hasta 30 minutos después de generarla. Los datos del pedido no se guardan en el navegador.' : 'La recuperación temporal no está disponible en este dispositivo. Copiá el mensaje antes de cerrar esta pantalla.'}</p>
       {recoverable ? <button className="text-xs underline" onClick={() => { forgetOrderRecovery(slug, channel); setRecoverable(false) }}>Quitar acceso guardado en este dispositivo</button> : null}
       <Link className="mt-2 text-sm font-semibold text-stone-600 underline" to={commercePath(slug, channel)}>Volver {channel === 'store' ? 'a la tienda' : 'al menú'}</Link></div>

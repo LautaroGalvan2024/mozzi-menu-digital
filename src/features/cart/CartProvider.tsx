@@ -85,6 +85,7 @@ interface CartContextValue {
   reconcileProducts: (products: readonly PublicProduct[], serverNow?: Date) => void
   addLine: (line: CartLine) => void
   replaceLine: (key: string, line: CartLine) => void
+  replaceReviewedLines: (next: CartLine[]) => boolean
   updateQuantity: (key: string, quantity: number) => void
   removeLine: (key: string) => void
   clear: () => void
@@ -272,6 +273,20 @@ export function CartProvider({ children }: PropsWithChildren) {
             ? { ...line, quantity: Math.min(MAX_CART_LINE_QUANTITY, quantity) }
             : line
         ))))
+      },
+      replaceReviewedLines: (next) => {
+        if (!restaurantSlug || channel !== 'store') return false
+        try {
+          const stored = localStorage.getItem(storageKey(restaurantSlug, channel))
+          const current = parseStoredCart(stored)
+          const reviewed = parseStoredCart(JSON.stringify(lines))
+          if (stored !== null && JSON.stringify(current) !== JSON.stringify(reviewed)) {
+            setCart({ lines: current, priceChanges: [] })
+            return false
+          }
+        } catch { /* A storage-disabled cart can still be edited in memory. */ }
+        persist(normalizeCartLines(next))
+        return true
       },
       removeLine: (key) => persist(lines.filter((line) => line.key !== key)),
       clear: () => persist([]),
