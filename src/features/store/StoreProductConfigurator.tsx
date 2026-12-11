@@ -165,7 +165,7 @@ export function StoreProductConfigurator({
         {!acceptsOrders ? <span className="store-order-status is-paused"><span aria-hidden />Pedidos pausados</span> : null}
       </div>
       <div className="store-detail-pricing">
-        <div><p className="store-detail-price">{money(unitPriceCents)}</p><p className="store-price-caption">Precio por unidad</p></div>
+        <div><p className="store-detail-price">{money(unitPriceCents)}</p><p className="store-price-caption">{benefit?.kind === 'promotion' ? 'Oferta por unidad' : 'Precio por unidad'}</p></div>
         {benefit ? <div className={`store-benefit is-${benefit.kind}`}><strong>{benefit.label}</strong><span>{benefit.detail}</span></div> : null}
       </div>
       {(group.family?.description ?? selected.description) ? <p className="store-detail-description">{group.family?.description ?? selected.description}</p> : null}

@@ -1,4 +1,4 @@
-import { CommerceOrderStatus, isPaidAwaitingPreparation, paymentStatusLabel } from './CommerceOrderStatus'
+import { AdminOrderStatus, paymentStatusLabel } from './CommerceOrderStatus'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, CheckCircle2, XCircle } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
@@ -12,7 +12,6 @@ import { supabase } from '../../lib/supabase/client'
 import { useRestaurantScope } from '../restaurants/RestaurantScope'
 import { adminOrderSchema, eventSchema, itemOptionSchema, itemSchema } from './orderSchemas'
 import { formatDeliveryDate } from '../delivery/delivery-schedule'
-import { StatusPill } from './OrderStatus'
 import { OrderWhatsAppAction } from './OrderWhatsAppAction'
 import { OrderAcceptAction } from './OrderAcceptAction'
 import { OrderPreparation } from './OrderPreparation'
@@ -212,7 +211,7 @@ export function OrderDetailPage() {
     />
     {error ? <InlineFeedback tone="error" className="mb-4">{error}</InlineFeedback> : null}
     <section className="admin-toolbar order-detail-status flex flex-wrap justify-between" aria-label="Estado del pedido">
-      <div>{!isPaidAwaitingPreparation(order) ? <StatusPill status={order.status} outcome={order.inventory_outcome} /> : null}<CommerceOrderStatus channel={order.channel} checkoutMode={order.checkout_mode} paymentStatus={order.payment_status} pendingPreparation={isPaidAwaitingPreparation(order)} /></div>
+      <AdminOrderStatus order={order} />
       <OrderAcceptAction key={order.id} order={acceptanceOrder(order)} showDescription disabled={busy} />
     </section>
     <div className="order-detail-content">

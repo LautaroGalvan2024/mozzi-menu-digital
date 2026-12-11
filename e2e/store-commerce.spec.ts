@@ -440,11 +440,59 @@ test('edita cantidades desde ficha y tarjeta sin requerir control de stock', asy
   await expect(page.getByRole('button', { name: /Agregar al carrito/ })).toContainText(/120\.000/)
   await page.getByRole('button', { name: /Agregar al carrito/ }).click()
   await page.getByRole('link', { name: 'Volver a productos' }).click()
-  const cardQuantity = page.getByRole('textbox', { name: 'Cantidad de Cargador' })
+  const cardQuantity = page.locator('.store-product-card').getByRole('textbox', { name: 'Cantidad de Cargador' })
   await expect(cardQuantity).toHaveValue('24')
   await cardQuantity.fill('36')
   await cardQuantity.press('Enter')
   await expect(page.getByRole('link', { name: /Ver carrito, 36 productos/ })).toBeVisible()
+})
+
+test('shows the unit price, offer condition and purchase minimum on a narrow storefront', async ({ page }) => {
+  const menu = structuredClone(catalog)
+  menu.restaurant.minimumOrderCents = 2_000_000
+  const threshold = {
+    ...product(simpleId, 'Único', 350_000),
+    name: 'Cargador por cantidad',
+    family: null,
+    variantAttributes: {},
+    quantityThreshold: { minimumQuantity: 3, unitPriceCents: 333_000 },
+  }
+  const datedOffer = {
+    ...product('14000000-0000-4000-8000-000000000004', 'Con cable', 200_000),
+    name: 'Cargador con oferta',
+    family: null,
+    variantAttributes: {},
+    promotionalPriceCents: 180_000,
+    promotionStartsAt: '2026-11-01T00:00:00Z',
+    promotionEndsAt: '2026-11-15T00:00:00Z',
+  }
+  ;(menu.categories[0]!.products as Array<Record<string, unknown>>).push(threshold, datedOffer)
+  await routePublicCatalog(page, menu, 'casa-movil', 'store')
+  await page.setViewportSize({ width: 320, height: 740 })
+  await page.goto('/t/casa-movil?q=Cargador')
+
+  const guidance = page.locator('.store-order-guidance')
+  await expect(guidance.getByText('Mínimo de compra')).toContainText('20.000,00')
+  await expect(guidance.getByText(/Hasta 25 renglones y 100 unidades en total por pedido/)).toContainText('quitar renglones desde el carrito')
+  const bulkCard = page.getByRole('article').filter({ has: page.getByRole('heading', { name: threshold.name }) })
+  await expect(bulkCard.locator('.store-card-price')).toContainText('Precio por unidad')
+  await expect(bulkCard.locator('.store-card-price')).toContainText('3.500,00')
+  await expect(bulkCard.getByText('Desde 3 unidades')).toBeVisible()
+  await expect(bulkCard.getByText(/3\.330,00 c\/u/)).toHaveCSS('font-size', '16px')
+
+  const saleCard = page.getByRole('article').filter({ has: page.getByRole('heading', { name: datedOffer.name }) })
+  await expect(saleCard.locator('.store-card-price')).toContainText('Oferta por unidad')
+  await expect(saleCard.locator('.store-card-price')).toContainText('1.800,00')
+  await expect(saleCard.getByText(/Antes .*2\.000,00/)).toBeVisible()
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+
+  await bulkCard.getByRole('link', { name: `Ver ${threshold.name}` }).click()
+  await expect(page.getByRole('heading', { name: threshold.name, level: 1 })).toBeVisible()
+  await expect(page.getByText('Precio por unidad')).toBeVisible()
+  await expect(page.getByText('Desde 3 unidades')).toBeVisible()
+  await expect(page.getByText(/3\.330,00 c\/u/)).toBeVisible()
+  await expect(page.getByRole('button', { name: /Agregar al carrito/ })).toBeVisible()
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
 })
 
 for (const scenario of [{ width: 360, brand: '#184C39', withCover: false }, { width: 390, brand: '#4338CA', withCover: true }]) {

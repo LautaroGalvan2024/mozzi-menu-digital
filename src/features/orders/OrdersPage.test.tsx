@@ -103,6 +103,23 @@ function renderOrders(rows: unknown[], initialEntry = '/admin/pedidos') {
 }
 
 describe('customer WhatsApp actions', () => {
+  it.each([
+    ['generated', 'Generado', true],
+    ['whatsapp_opened', 'WhatsApp abierto', true],
+    ['accepted', 'Aceptado', false],
+  ])('shows the WhatsApp store order stage %s on desktop and mobile', async (status, label, pending) => {
+    renderOrders([{ ...order, checkout_mode: 'whatsapp', payment_status: 'unpaid', status }])
+    const table = await screen.findByRole('table')
+    for (const container of [table, screen.getByRole('article')]) {
+      expect(within(container).getByText(label)).toBeInTheDocument()
+      const notice = within(container).queryByText('Pendiente de aceptación')
+      if (pending) expect(notice).toBeInTheDocument()
+      else expect(notice).not.toBeInTheDocument()
+      expect(within(container).queryByText(/mensaje enviado/i)).not.toBeInTheDocument()
+    }
+    expect(mocks.rpc).not.toHaveBeenCalled()
+  })
+
   it.each(['desktop', 'mobile'])('accepts and reserves from the %s list without opening WhatsApp', async layout => {
     const pending = { ...order, checkout_mode: 'whatsapp', payment_status: 'unpaid', inventory_tracked: true }
     let finish!: (value: unknown) => void

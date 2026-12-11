@@ -15,8 +15,11 @@ export function isPaidAwaitingPreparation(order: Pick<AdminOrderRow, 'checkout_m
 }
 
 export function AdminOrderStatus({ order }: { order: AdminOrderRow }) {
+  const pendingWhatsapp = order.channel === 'store' && order.checkout_mode === 'whatsapp'
+    && (order.status === 'generated' || order.status === 'whatsapp_opened')
   return <div>
     {!isPaidAwaitingPreparation(order) ? <StatusPill status={order.status} outcome={order.inventory_outcome} /> : null}
     <CommerceOrderStatus channel={order.channel} checkoutMode={order.checkout_mode} paymentStatus={order.payment_status} pendingPreparation={isPaidAwaitingPreparation(order)} />
+    {pendingWhatsapp ? <p className="mt-1 text-xs leading-5 text-stone-600">Pendiente de aceptación</p> : null}
   </div>
 }
