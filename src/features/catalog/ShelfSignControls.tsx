@@ -49,7 +49,7 @@ export function ShelfSignSelectionDialog({ restaurant, initialSearch = '', onClo
   const [offersOnly, setOffersOnly] = useState(false)
   const [selection, setSelection] = useState(() => new Set(productId ? [productId] : []))
   const [page, setPage] = useState(0)
-  const [productsPerPage, setProductsPerPage] = useState<ShelfSignDensity>(2)
+  const [productsPerPage, setProductsPerPage] = useState<ShelfSignDensity>(6)
   const [previewedPdf, setPreviewedPdf] = useState<Blob | null>(null)
   const request = useMemo(() => ({ ids: [...selection], productsPerPage }), [selection, productsPerPage])
   const settledRequest = useDebouncedValue(request, 180)
