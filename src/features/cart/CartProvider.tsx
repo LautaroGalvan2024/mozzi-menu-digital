@@ -279,7 +279,8 @@ export function CartProvider({ children }: PropsWithChildren) {
         try {
           const stored = localStorage.getItem(storageKey(restaurantSlug, channel))
           const current = parseStoredCart(stored)
-          if (stored !== null && JSON.stringify(current) !== JSON.stringify(lines)) {
+          const reviewed = parseStoredCart(JSON.stringify(lines))
+          if (stored !== null && JSON.stringify(current) !== JSON.stringify(reviewed)) {
             setCart({ lines: current, priceChanges: [] })
             return false
           }
