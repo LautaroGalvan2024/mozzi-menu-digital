@@ -1,4 +1,4 @@
-import { PageSizes, PDFDocument, StandardFonts, grayscale, rgb, type Color, type PDFFont, type PDFImage, type PDFPage } from 'pdf-lib'
+import { PageSizes, PDFDocument, PrintScaling, StandardFonts, grayscale, rgb, type Color, type PDFFont, type PDFImage, type PDFPage } from 'pdf-lib'
 import { formatMoney } from '../../lib/money'
 import { encodablePdfText, loadPdfImage, wrapPdfText } from '../../lib/pdf'
 import { shelfSignPrices, type ShelfSignProduct } from './shelf-sign-pricing'
@@ -18,7 +18,7 @@ type Price = { amount: number; label: string; condition?: string }
 
 const mm = (value: number) => value * 72 / 25.4
 const CUT_WIDTH = mm(96.5)
-const CUT_HEIGHT = mm(86)
+const CUT_HEIGHT = mm(85)
 const FRAME_INSET = mm(1.4)
 const CONTENT_INSET = FRAME_INSET + mm(3)
 const ADDITIONAL_PRICE_ROW_HEIGHT = 9.5
@@ -124,7 +124,7 @@ function drawSign(page: PDFPage, slot: number, product: ShelfSignProduct, mercha
   now: Date, fonts: Fonts, logo: PDFImage | null, photo: PDFImage | null,
 ) {
   const x = mm(slot % 2 === 0 ? 6 : 107.5)
-  const top = page.getHeight() - mm(15 + 90.5 * Math.floor(slot / 2))
+  const top = page.getHeight() - mm(13 + 89.5 * Math.floor(slot / 2))
   const y = top - CUT_HEIGHT
   page.drawRectangle({
     x, y, width: CUT_WIDTH, height: CUT_HEIGHT, borderWidth: 0.5,
@@ -184,12 +184,13 @@ function drawSign(page: PDFPage, slot: number, product: ShelfSignProduct, mercha
 export async function createShelfSignsPdf(
   products: readonly ShelfSignProduct[], merchant: ShelfSignMerchant,
   onProgress?: (current: number, total: number) => void, signal?: AbortSignal,
-  productsPerPage: ShelfSignDensity = 2,
+  productsPerPage: ShelfSignDensity = 6,
 ): Promise<Blob> {
   signal?.throwIfAborted()
   if (!products.length) throw new Error('Seleccioná al menos un producto para imprimir.')
   const now = new Date()
   const pdf = await PDFDocument.create()
+  pdf.catalog.getOrCreateViewerPreferences().setPrintScaling(PrintScaling.None)
   pdf.setTitle(`Carteles de góndola - ${merchant.tradeName}`)
   pdf.setAuthor(merchant.tradeName)
   const fonts = {

@@ -1,4 +1,4 @@
-import { decodePDFRawStream, PageSizes, PDFArray, PDFDocument, PDFRawStream } from 'pdf-lib'
+import { decodePDFRawStream, PageSizes, PDFArray, PDFDocument, PDFRawStream, PrintScaling } from 'pdf-lib'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { loadPdfImage } from '../../lib/pdf'
 import { createShelfSignsPdf, type ShelfSignDensity } from './shelf-sign-pdf'
@@ -35,9 +35,10 @@ function readBlob(blob: Blob) {
 
 function readFrames(content: string) {
   // A stroked rectangle starts with a translation and four local edges.
-  const rectangle = /(\[(?:\d+(?: \d+)*)?\]) 0 d\n1 0 0 1 ([\d.]+) ([\d.]+) cm\n(?:1 0 0 1 0 0 cm\n){2}0 0 m\n0 ([\d.]+) l\n([\d.]+) [\d.]+ l\n[\d.]+ 0 l\nh\n(?:S|B)\n/g
-  return Array.from(content.matchAll(rectangle), ([, dash, x, y, height, width]) => ({
+  const rectangle = /([\d.]+) w\n(\[(?:\d+(?: \d+)*)?\]) 0 d\n1 0 0 1 ([\d.]+) ([\d.]+) cm\n(?:1 0 0 1 0 0 cm\n){2}0 0 m\n0 ([\d.]+) l\n([\d.]+) [\d.]+ l\n[\d.]+ 0 l\nh\n(?:S|B)\n/g
+  return Array.from(content.matchAll(rectangle), ([, stroke, dash, x, y, height, width]) => ({
     guide: dash !== '[]',
+    stroke: Number(stroke),
     x: Number(x),
     y: Number(y),
     width: Number(width),
@@ -89,14 +90,14 @@ const mm = (value: number) => value * 72 / 25.4
 
 function expectedFrames(count: number) {
   const width = mm(96.5)
-  const height = mm(86)
+  const height = mm(85)
   const inset = mm(1.4)
   return Array.from({ length: count }, (_, slot) => {
     const x = mm(slot % 2 ? 107.5 : 6)
-    const y = PageSizes.A4[1] - mm(15 + Math.floor(slot / 2) * 90.5) - height
+    const y = PageSizes.A4[1] - mm(13 + Math.floor(slot / 2) * 89.5) - height
     return [
-      { guide: true, x: expect.closeTo(x, 3), y: expect.closeTo(y, 3), width: expect.closeTo(width, 3), height: expect.closeTo(height, 3) },
-      { guide: false, x: expect.closeTo(x + inset, 3), y: expect.closeTo(y + inset, 3), width: expect.closeTo(width - 2 * inset, 3), height: expect.closeTo(height - 2 * inset, 3) },
+      { guide: true, stroke: 0.5, x: expect.closeTo(x, 3), y: expect.closeTo(y, 3), width: expect.closeTo(width, 3), height: expect.closeTo(height, 3) },
+      { guide: false, stroke: 0.55, x: expect.closeTo(x + inset, 3), y: expect.closeTo(y + inset, 3), width: expect.closeTo(width - 2 * inset, 3), height: expect.closeTo(height - 2 * inset, 3) },
     ]
   }).flat()
 }
@@ -117,9 +118,10 @@ describe('shelf sign PDF', () => {
     { capacity: 2, filled: [2, 2, 1] },
     { capacity: 3, filled: [3, 2] },
     { capacity: 4, filled: [4, 1] },
+    { capacity: 6, filled: [6, 5] },
     { capacity: 6, filled: [6, 1] },
   ] satisfies { capacity: ShelfSignDensity; filled: number[] }[])(
-    'keeps the 96.5 × 86 mm slots at capacity $capacity with $filled signs on each sheet',
+    'keeps the 96.5 × 85 mm slots at capacity $capacity with $filled signs on each sheet',
     async ({ capacity, filled }) => {
       const products = Array.from({ length: filled.reduce((sum, count) => sum + count, 0) }, (_, index) => ({
         ...product,
@@ -140,6 +142,25 @@ describe('shelf sign PDF', () => {
       })
     },
   )
+
+  it('defaults to six per A4, requests actual-size printing, and leaves space around both printed frames', async () => {
+    const products = Array.from({ length: 7 }, (_, index) => ({ ...product, id: String(index) }))
+    const blob = await createShelfSignsPdf(products, merchant)
+    const pdf = await PDFDocument.load(await readBlob(blob))
+    expect(pdf.catalog.getViewerPreferences()?.getPrintScaling()).toBe(PrintScaling.None)
+
+    const pages = await readPdf(blob)
+    expect(pages.map(page => page.frames)).toEqual([expectedFrames(6), expectedFrames(1)])
+    for (const page of pages) {
+      for (const frame of page.frames) {
+        const halfStroke = frame.stroke / 2
+        expect(frame.y - halfStroke).toBeGreaterThan(mm(frame.guide ? 19.9 : 21.3))
+        expect(PageSizes.A4[1] - frame.y - frame.height - halfStroke).toBeGreaterThan(mm(frame.guide ? 12.9 : 14.3))
+        expect(frame.x - halfStroke).toBeGreaterThan(mm(frame.guide ? 5.9 : 7.3))
+        expect(PageSizes.A4[0] - frame.x - frame.width - halfStroke).toBeGreaterThan(mm(frame.guide ? 5.9 : 7.3))
+      }
+    }
+  })
 
   it('distinguishes normal, dated unit, threshold and exact pack prices', async () => {
     const datedOffer = { promotionalPriceCents: 340_000, promotionStartsAt: '2000-01-01T00:00:00Z', promotionEndsAt: '2099-01-01T00:00:00Z' }

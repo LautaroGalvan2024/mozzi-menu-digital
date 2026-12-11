@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { expect, test, type Download, type Locator, type Page } from '@playwright/test'
-import { decodePDFRawStream, PDFArray, PDFDocument, PDFRawStream, type PDFPage } from 'pdf-lib'
+import { decodePDFRawStream, PDFArray, PDFDocument, PDFRawStream, PrintScaling, type PDFPage } from 'pdf-lib'
 import { disabledStageOneFeatures } from './stage-one-fixture'
 
 const id = (number: number) => `39000000-0000-4000-8000-${String(number).padStart(12, '0')}`
@@ -173,13 +173,19 @@ function pageContents(page: PDFPage) {
     ? Array.from({ length: contents.size() }, (_, index) => contents.lookup(index)) : [contents]
   const commands = streams.map(stream => stream instanceof PDFRawStream
     ? Buffer.from(decodePDFRawStream(stream).decode()).toString('latin1') : '').join('\n')
-  const cutPaths = [...commands.matchAll(/\[[\d.]+(?: [\d.]+)+\] \d+ d\n1 0 0 1 ([\d.]+) ([\d.]+) cm\n(?:1 0 0 1 0 0 cm\n){2}0 0 m\n0 ([\d.]+) l\n([\d.]+) \3 l\n\4 0 l\nh\nS\b/g)]
+  const frames = [...commands.matchAll(/([\d.]+) w\n\[([\d. ]*)\] \d+ d\n1 0 0 1 ([\d.]+) ([\d.]+) cm\n(?:1 0 0 1 0 0 cm\n){2}0 0 m\n0 ([\d.]+) l\n([\d.]+) \5 l\n\6 0 l\nh\nS\b/g)]
+    .map(path => ({
+      index: path.index, dashed: Boolean(path[2]), stroke: Number(path[1]),
+      x: Number(path[3]), y: Number(path[4]), height: Number(path[5]), width: Number(path[6]),
+    }))
+  const cutPaths = frames.filter(frame => frame.dashed)
   return {
     text: pdfText(commands),
-    guides: cutPaths.map((path, index) => {
-      const card = commands.slice(path.index, cutPaths[index + 1]?.index)
+    innerFrames: frames.filter(frame => !frame.dashed),
+    guides: cutPaths.map((frame, index) => {
+      const card = commands.slice(frame.index, cutPaths[index + 1]?.index)
       return {
-        x: Number(path[1]), y: Number(path[2]), height: Number(path[3]), width: Number(path[4]),
+        ...frame,
         text: pdfText(card), imageCount: [...card.matchAll(/\/\S+ Do\b/g)].length,
       }
     }),
@@ -192,29 +198,39 @@ function pdfText(commands: string) {
 
 const slotMm = Array.from({ length: 6 }, (_, slot) => ({
   x: slot % 2 === 0 ? 6 : 107.5,
-  top: 15 + Math.floor(slot / 2) * 90.5,
-  width: 96.5, height: 86,
+  top: 13 + Math.floor(slot / 2) * 89.5,
+  width: 96.5, height: 85,
 }))
 
 function expectFixedGuides(page: ReturnType<typeof pageContents>, names: readonly string[]) {
   const pt = (mm: number) => mm * 72 / 25.4
   expect(page.guides).toHaveLength(names.length)
+  expect(page.innerFrames).toHaveLength(names.length)
   for (const [slot, name] of names.entries()) {
     const guide = page.guides[slot]!
+    const inner = page.innerFrames[slot]!
     const expected = slotMm[slot]!
     expect(guide.x).toBeCloseTo(pt(expected.x), 3)
     expect(guide.y).toBeCloseTo(841.89 - pt(expected.top + expected.height), 3)
     expect(guide.width).toBeCloseTo(pt(expected.width), 3)
     expect(guide.height).toBeCloseTo(pt(expected.height), 3)
+    expect(guide.y - guide.stroke / 2).toBeGreaterThanOrEqual(pt(20) - 0.35)
+    expect(inner.x).toBeCloseTo(guide.x + pt(1.4), 3)
+    expect(inner.y).toBeCloseTo(guide.y + pt(1.4), 3)
+    expect(inner.width).toBeCloseTo(guide.width - pt(2.8), 3)
+    expect(inner.height).toBeCloseTo(guide.height - pt(2.8), 3)
     expect(guide.text).toContain(name)
     expect(page.text.split(name)).toHaveLength(2)
   }
 }
 
-async function expectA4(download: Download, filename: string, pageCount: number) {
+async function expectA4(download: Download, filename: string, pageCount: number, printed?: Buffer) {
   expect(download.suggestedFilename()).toBe(filename)
-  const pdf = await PDFDocument.load(await readFile((await download.path())!))
+  const bytes = await readFile((await download.path())!)
+  if (printed) expect(bytes.equals(printed)).toBe(true)
+  const pdf = await PDFDocument.load(bytes)
   expect(pdf.getPageCount()).toBe(pageCount)
+  expect(pdf.catalog.getViewerPreferences()?.getPrintScaling()).toBe(PrintScaling.None)
   for (const pdfPage of pdf.getPages()) {
     expect(pdfPage.getWidth()).toBeCloseTo(595.28, 1)
     expect(pdfPage.getHeight()).toBeCloseTo(841.89, 1)
@@ -235,6 +251,43 @@ async function downloadPdf(page: Page, dialog: Locator) {
   const download = page.waitForEvent('download')
   await button.click()
   return download
+}
+
+type PrintCaptureWindow = Window & { __shelfPrintedPdf?: Blob }
+
+async function printPdf(page: Page, dialog: Locator) {
+  const button = dialog.getByRole('button', { name: 'Abrir para imprimir', exact: true })
+  await expect(button).toBeEnabled()
+  await page.evaluate(() => {
+    const createObjectURL = URL.createObjectURL.bind(URL)
+    const click = HTMLAnchorElement.prototype.click
+    const urls = new Map<string, Blob>()
+    const target = window as PrintCaptureWindow
+    URL.createObjectURL = value => {
+      const url = createObjectURL(value)
+      if (value instanceof Blob && value.type === 'application/pdf') urls.set(url, value)
+      return url
+    }
+    HTMLAnchorElement.prototype.click = function () {
+      const pdf = this.target === '_blank' ? urls.get(this.href) : undefined
+      if (pdf) target.__shelfPrintedPdf = pdf
+      click.call(this)
+    }
+  })
+  const opened = page.context().waitForEvent('page', { timeout: 10_000 })
+  await button.click()
+  const printTab = await opened
+  try {
+    // The headless native PDF viewer does not expose its blob URL to Playwright.
+    const bytes = await page.evaluate(async () => {
+      const pdf = (window as PrintCaptureWindow).__shelfPrintedPdf
+      if (!pdf) throw new Error('Abrir para imprimir no abrió el PDF de la vista previa.')
+      return Array.from(new Uint8Array(await pdf.arrayBuffer()))
+    })
+    return Buffer.from(bytes)
+  } finally {
+    await printTab.close()
+  }
 }
 
 async function expectPreviewPage(dialog: Locator, current: number, total: number, signs: number) {
@@ -304,19 +357,18 @@ test.describe('shelf sign PDFs', () => {
     for (let pageIndex = 0; pageIndex < products.length && !await checkbox(yerba).isVisible(); pageIndex++) await next.click()
     await checkbox(yerba).check()
 
-    const [first, last] = await expectA4(await downloadPdf(page, dialog), `carteles-gondola-${slug}.pdf`, 2)
-    expectFixedGuides(first!, [oil.name, sugar.name])
-    expectFixedGuides(last!, [yerba.name])
-    expect(first?.text).toContain('Aceite Cañuelas')
-    expect(first?.text).toContain('3.500,00')
-    expect(first?.text).toContain('3.330,00')
-    expect(first?.text).toContain('Desde 3 unidades')
-    expect(first?.text).toMatch(/por unidad/i)
-    expect(first?.text).toContain('Azúcar común')
-    expect(first?.text).toContain('1.400,00')
-    expect(last?.text).toContain('Yerba mate')
-    expect(last?.text).toContain('11.500,00')
-    expect(last?.text).toContain('2 unidades')
+    const [sheet] = await expectA4(await downloadPdf(page, dialog), `carteles-gondola-${slug}.pdf`, 1)
+    expectFixedGuides(sheet!, [oil.name, sugar.name, yerba.name])
+    expect(sheet?.text).toContain('Aceite Cañuelas')
+    expect(sheet?.text).toContain('3.500,00')
+    expect(sheet?.text).toContain('3.330,00')
+    expect(sheet?.text).toContain('Desde 3 unidades')
+    expect(sheet?.text).toMatch(/por unidad/i)
+    expect(sheet?.text).toContain('Azúcar común')
+    expect(sheet?.text).toContain('1.400,00')
+    expect(sheet?.text).toContain('Yerba mate')
+    expect(sheet?.text).toContain('11.500,00')
+    expect(sheet?.text).toContain('2 unidades')
     expect(requests.exportReads.map(ids => [...ids].sort())).toEqual(expect.arrayContaining([[oil.id, yerba.id], [oil.id, sugar.id, yerba.id]]))
     expect(requests.oilPhotoReads.slice(0, 3)).toEqual(['photo-640.webp', 'photo-1200.webp', 'photo-320.webp'])
     expect(requests.unexpected).toEqual([])
@@ -327,12 +379,13 @@ test.describe('shelf sign PDFs', () => {
     const requests = await adminFixture(page, [...signs].sort((left, right) => left.id.localeCompare(right.id)), false)
     const dialog = await selectProductsDialog(page)
     const density = dialog.getByRole('combobox', { name: 'Productos por hoja' })
-    await expect(density).toHaveValue('2')
+    await expect(density).toHaveValue('6')
     await expect(dialog.getByRole('button', { name: 'Descargar PDF', exact: true })).toBeDisabled()
+    await expect(dialog.getByRole('button', { name: 'Abrir para imprimir', exact: true })).toBeDisabled()
     await dialog.getByRole('button', { name: 'Seleccionar todos los resultados' }).click()
 
-    for (const perPage of [2, 3, 4, 6]) {
-      await density.selectOption(String(perPage))
+    for (const perPage of [6, 2, 3, 4]) {
+      if (perPage !== 6) await density.selectOption(String(perPage))
       const total = Math.ceil(signs.length / perPage)
       await expect(dialog.getByText(`7 productos seleccionados · ${total} hojas A4`, { exact: true })).toBeVisible()
       await expectPreviewPage(dialog, 1, total, perPage)
@@ -343,7 +396,8 @@ test.describe('shelf sign PDFs', () => {
       await dialog.getByRole('button', { name: 'Página anterior', exact: true }).click()
       await expectPreviewPage(dialog, 1, total, perPage)
 
-      const pages = await expectA4(await downloadPdf(page, dialog), `carteles-gondola-${slug}.pdf`, total)
+      const printed = perPage === 6 ? await printPdf(page, dialog) : undefined
+      const pages = await expectA4(await downloadPdf(page, dialog), `carteles-gondola-${slug}.pdf`, total, printed)
       for (const [index, actual] of pages.entries()) {
         const names = signs.slice(index * perPage, (index + 1) * perPage).map(sign => sign.name)
         expectFixedGuides(actual, names)
@@ -358,16 +412,18 @@ test.describe('shelf sign PDFs', () => {
       expect(guides[4]?.text).not.toContain('550,00')
       expect(guides[6]?.text).toMatch(/oferta por combo.*11\.500,00.*2 unidades/i)
       for (const guide of guides) expect(guide.text).not.toMatch(/sin foto/i)
-    }
 
-    for (const product of [tea, yerba]) {
-      await dialog.getByRole('checkbox', { name: `Seleccionar ${product.name} (${product.code})`, exact: true }).uncheck()
+      if (perPage === 6) {
+        const lastProduct = dialog.getByRole('checkbox', { name: `Seleccionar ${yerba.name} (${yerba.code})`, exact: true })
+        await lastProduct.uncheck()
+        await expect(dialog.getByText('6 productos seleccionados · 1 hoja A4', { exact: true })).toBeVisible()
+        await expectPreviewPage(dialog, 1, 1, 6)
+        await expectPreviewPhoto(dialog, 0)
+        const [full] = await expectA4(await downloadPdf(page, dialog), `carteles-gondola-${slug}.pdf`, 1)
+        expectFixedGuides(full!, signs.slice(0, 6).map(sign => sign.name))
+        await lastProduct.check()
+      }
     }
-    await expect(dialog.getByText('5 productos seleccionados · 1 hoja A4', { exact: true })).toBeVisible()
-    await expectPreviewPage(dialog, 1, 1, 5)
-    await expectPreviewPhoto(dialog, 0)
-    const [partial] = await expectA4(await downloadPdf(page, dialog), `carteles-gondola-${slug}.pdf`, 1)
-    expectFixedGuides(partial!, signs.slice(0, 5).map(sign => sign.name))
     expect(requests.unexpected).toEqual([])
   })
 
@@ -377,10 +433,12 @@ test.describe('shelf sign PDFs', () => {
     await page.getByRole('button', { name: 'Descargar cartel de góndola' }).click()
     const dialog = page.getByRole('dialog', { name: 'Impresión para góndola' })
     const density = dialog.getByRole('combobox', { name: 'Productos por hoja' })
-    for (const perPage of ['2', '3', '4', '6']) {
-      await density.selectOption(perPage)
+    await expect(density).toHaveValue('6')
+    for (const perPage of ['6', '2', '3', '4']) {
+      if (perPage !== '6') await density.selectOption(perPage)
       await expectPreviewPage(dialog, 1, 1, 1)
-      const [sign] = await expectA4(await downloadPdf(page, dialog), `cartel-gondola-${slug}.pdf`, 1)
+      const printed = perPage === '6' ? await printPdf(page, dialog) : undefined
+      const [sign] = await expectA4(await downloadPdf(page, dialog), `cartel-gondola-${slug}.pdf`, 1, printed)
       expectFixedGuides(sign!, [oil.name])
       expect(sign?.text).toContain('3.500,00')
       expect(sign?.text).toContain('3.330,00')
