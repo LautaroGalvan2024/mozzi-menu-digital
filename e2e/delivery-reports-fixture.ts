@@ -1,6 +1,10 @@
 import { expect, type Page } from '@playwright/test'
 import { disabledStageOneFeatures } from './stage-one-fixture'
 
+export const reportsAppOrigin = 'https://www.mozzi-comercio.online'
+export const reportsProductionSmoke = process.env.E2E_REPORTS_PRODUCTION === '1'
+export const reportsBackend = reportsProductionSmoke ? 'https://supabase.mozzi-comercio.online' : 'https://e2e.invalid'
+
 const id = (n: number) => `47000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 export const firstCommerce = id(1)
 export const secondCommerce = id(2)
@@ -89,6 +93,22 @@ export async function reportsFixture(page: Page, access: 'member' | 'anonymous' 
   const reports: ReportArgs[] = []
   const attention: AttentionArgs[] = []
   const unexpected: string[] = []
+  if (reportsProductionSmoke) {
+    await page.context().route('**/*', async route => {
+      const request = route.request()
+      const url = new URL(request.url())
+      const frontendPath = ['/admin','/admin/reportes','/login',`/admin/pedidos/${pending.id}`].includes(url.pathname)
+        || ['/assets/', '/fonts/', '/brand/'].some(prefix => url.pathname.startsWith(prefix))
+        || ['/favicon.png', '/icons.svg'].includes(url.pathname)
+      if (url.origin === reportsAppOrigin && request.method() === 'GET' && frontendPath) {
+        const response = await route.fetch({ maxRedirects: 0 })
+        if (response.status() < 300 || response.status() >= 400) return route.fulfill({ response })
+      }
+      unexpected.push(`${request.method()} ${url.origin}${url.pathname}`)
+      return route.abort()
+    })
+    await page.context().routeWebSocket('**/*', socket => socket.close())
+  }
   const failures: string[] = []
   page.on('pageerror', error => failures.push(error.message))
   await page.clock.setFixedTime(new Date(now))
@@ -103,13 +123,13 @@ export async function reportsFixture(page: Page, access: 'member' | 'anonymous' 
       Buffer.from(JSON.stringify({ sub: userId, aud: 'authenticated', role: 'authenticated', aal: 'aal1', exp })).toString('base64url'),
       Buffer.from('isolated-test').toString('base64url'),
     ].join('.')
-    await page.addInitScript(({ session, selected }) => {
-      localStorage.setItem('sb-e2e-auth-token', JSON.stringify(session))
+    await page.addInitScript(({ session, selected, sessionKey }) => {
+      localStorage.setItem(sessionKey, JSON.stringify(session))
       localStorage.setItem('mozzi:selected-restaurant', selected)
-    }, { session: { access_token: token, refresh_token: 'synthetic', expires_at: exp, expires_in: 86400, token_type: 'bearer', user }, selected: firstCommerce })
+    }, { session: { access_token: token, refresh_token: 'synthetic', expires_at: exp, expires_in: 86400, token_type: 'bearer', user }, selected: firstCommerce, sessionKey: `sb-${new URL(reportsBackend).hostname.split('.')[0]}-auth-token` })
   }
-  await page.routeWebSocket('wss://e2e.invalid/**', socket => socket.close())
-  await page.route('https://e2e.invalid/**', async route => {
+  if (!reportsProductionSmoke) await page.routeWebSocket('wss://e2e.invalid/**', socket => socket.close())
+  await page.route(`${reportsBackend}/**`, async route => {
     const request = route.request()
     const url = new URL(request.url())
     const endpoint = url.pathname
@@ -127,6 +147,33 @@ export async function reportsFixture(page: Page, access: 'member' | 'anonymous' 
         expect(restaurants.map(row => row.id)).toContain(args.p_restaurant_id)
         reports.push(args)
         json = report(args)
+      } else if (rpc === 'get_store_operations_report') {
+        expect(access).toBe('member')
+        expect(restaurants.map(row => row.id)).toContain(args.p_restaurant_id)
+        const hasData = args.p_restaurant_id === firstCommerce && report(args).current.deliveries > 0
+        const empty = { eligible: 0, samples: 0, averageSeconds: null }
+        json = {
+          acceptance: hasData ? { eligible: 6, samples: 5, averageSeconds: 1200 } : empty,
+          delivery: hasData ? { eligible: 4, samples: 3, averageSeconds: 7200 } : empty,
+          collection: hasData ? [
+            { currency: 'ARS', amountCents: '1234000', recorded: 1, unrecorded: 2, notApplicable: 0 },
+            { currency: 'CLP', amountCents: null, recorded: 0, unrecorded: 0, notApplicable: 1 },
+            { currency: 'EUR', amountCents: null, recorded: 0, unrecorded: 1, notApplicable: 0 },
+            { currency: 'USD', amountCents: '0', recorded: 1, unrecorded: 0, notApplicable: 0 },
+          ] : [],
+        }
+      } else if (rpc === 'get_store_operations_attention') {
+        expect(access).toBe('member')
+        expect(restaurants.map(row => row.id)).toContain(args.p_restaurant_id)
+        json = args.p_restaurant_id === firstCommerce ? {
+          zones: [{ id: id(304), name: 'Zona Norte', total: 3, withEstimate: 2, withoutEstimate: 1 }],
+          shortages: { enabled: true, lines: 1, orders: 1, products: [{ name: 'Yerba de prueba', sku: 'YER-FALTA', variant: {}, lines: 1 }] },
+        } : { zones: [], shortages: { enabled: false, lines: 0, orders: 0, products: [] } }
+      } else if (rpc === 'get_shared_order_preparation_queue') {
+        expect(args.p_restaurant_id).toBe(firstCommerce)
+        json = { enabled: true, orders: args.p_order_ids.includes(pending.id) ? [
+          { orderId: pending.id, total: 3, prepared: 1, shortages: 1 },
+        ] : [] }
       } else if (rpc === 'get_delivery_attention') {
         expect(access).toBe('member')
         expect(restaurants.map(row => row.id)).toContain(args.p_restaurant_id)

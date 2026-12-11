@@ -289,13 +289,15 @@ describe('operational order details', () => {
     const user = userEvent.setup()
     const order = setupInventoryOrder('accepted', { variant_attributes_snapshot: { Tamaño: 'Grande' } })
     Object.assign(order, { channel: 'store', inventory_tracked: tracked })
-    mocks.rpc.mockResolvedValue({ data: inventoryDetail, error: null })
+    mocks.rpc.mockImplementation((name: string) => name === 'get_shared_order_preparation'
+      ? { abortSignal: () => Promise.resolve({ data: { enabled: false, items: [] }, error: null }) }
+      : Promise.resolve({ data: inventoryDetail, error: null }))
     const print = vi.spyOn(window, 'print').mockImplementation(() => {})
     try {
       const open = () => wrapper(`/admin/pedidos/${ORDER_ID}`, '/admin/pedidos/:orderId', <OrderDetailPage />)
       const detail = open()
       await user.click(await screen.findByRole('button', { name: 'Preparar pedido' }))
-      await user.click(screen.getByRole('button', { name: 'Preparado' }))
+      await user.click(await screen.findByRole('button', { name: 'Preparado' }))
       expect(screen.getByText('1 de 1 líneas preparadas · 0 con faltantes')).toBeVisible()
       await user.click(screen.getByRole('button', { name: 'Faltante' }))
       expect(screen.getByRole('button', { name: 'Preparado' })).toHaveAttribute('aria-pressed', 'false')
@@ -307,11 +309,13 @@ describe('operational order details', () => {
       expect(printList).toHaveTextContent('Tamaño: Grande')
       expect(printList).toHaveTextContent('Faltante')
       expect(printList).not.toHaveTextContent('Cliente Uno')
-      expect(mocks.rpc.mock.calls.map(([name]) => name)).toEqual(tracked ? ['get_order_by_action'] : [])
+      expect(mocks.rpc.mock.calls.map(([name]) => name)).toEqual(tracked
+        ? ['get_order_by_action', 'get_shared_order_preparation']
+        : ['get_shared_order_preparation'])
       detail.unmount()
       open()
       await user.click(await screen.findByRole('button', { name: 'Preparar pedido' }))
-      expect(screen.getByRole('button', { name: 'Faltante' })).toHaveAttribute('aria-pressed', 'true')
+      expect(await screen.findByRole('button', { name: 'Faltante' })).toHaveAttribute('aria-pressed', 'true')
     } finally {
       print.mockRestore()
       sessionStorage.clear()

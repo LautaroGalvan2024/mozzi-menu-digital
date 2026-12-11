@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { z } from 'zod'
+import { queryKeys } from '../../lib/queryKeys'
 import { supabase } from '../../lib/supabase/client'
 import { isCalendarDate } from '../delivery/delivery-schedule'
 
@@ -26,6 +27,23 @@ const attentionSchema = z.object({
     status: z.enum(['accepted', 'generated', 'whatsapp_opened']), estimatedDate: date.nullable(),
   })),
 })
+
+const duration = z.object({ eligible: count, samples: count, averageSeconds: count.nullable() })
+const storeOperationsSchema = z.object({
+  acceptance: duration,
+  delivery: duration,
+  collection: z.array(z.object({ currency, amountCents: cents.nullable(), recorded: count, unrecorded: count, notApplicable: count })),
+})
+const storeAttentionSchema = z.object({
+  zones: z.array(z.object({ id: z.uuid().nullable(), name: z.string(), total: count, withEstimate: count, withoutEstimate: count })),
+  shortages: z.object({
+    enabled: z.boolean(), orders: count, lines: count,
+    products: z.array(z.object({ name: z.string(), sku: z.string(), variant: z.record(z.string(), z.string()), lines: count })),
+  }),
+})
+
+export type StoreOperations = z.infer<typeof storeOperationsSchema>
+export type StoreAttention = z.infer<typeof storeAttentionSchema>
 
 export type DeliveryReport = z.infer<typeof reportSchema>
 export type DateRange = { from: string; to: string }
@@ -58,6 +76,46 @@ export function useDeliveryAttention(restaurantId: string, group: AttentionGroup
     },
     refetchInterval: 60_000,
   })
+}
+
+
+
+export function useStoreOperationsReport(restaurantId: string, range: DateRange, enabled: boolean) {
+  return useQuery({
+    queryKey: ['store-operations-report', restaurantId, range.from, range.to],
+    enabled,
+    queryFn: async ({ signal }) => {
+      const { data, error } = await supabase.rpc('get_store_operations_report', {
+        p_restaurant_id: restaurantId, p_from: range.from, p_to: range.to,
+      }).abortSignal(signal)
+      if (error) throw new Error('No se pudieron cargar los tiempos y cobros.')
+      return storeOperationsSchema.parse(data)
+    },
+  })
+}
+
+export function useStoreOperationsAttention(restaurantId: string, enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.storeOperationsAttention(restaurantId),
+    enabled,
+    queryFn: async ({ signal }) => {
+      const { data, error } = await supabase.rpc('get_store_operations_attention', { p_restaurant_id: restaurantId }).abortSignal(signal)
+      if (error) throw new Error('No se pudo cargar la situación actual de la tienda.')
+      return storeAttentionSchema.parse(data)
+    },
+    refetchInterval: 60_000,
+  })
+}
+
+export function formatDuration(seconds: number, locale: string) {
+  const format = new Intl.NumberFormat(locale)
+  if (seconds < 60) return format.format(seconds) + ' s'
+  const minutes = Math.round(seconds / 60)
+  const hours = Math.floor(minutes / 60)
+  const days = Math.floor(hours / 24)
+  const parts = [days && format.format(days) + ' d', hours % 24 && format.format(hours % 24) + ' h',
+    minutes % 60 && format.format(minutes % 60) + ' min']
+  return parts.filter(Boolean).join(' ')
 }
 
 export function rangeError({ from, to }: DateRange) {

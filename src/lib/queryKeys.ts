@@ -50,4 +50,5 @@ export const queryKeys = {
     ['inventory-items', restaurantId, search] as const,
   orders: (restaurantId: string | undefined) => ['orders', restaurantId] as const,
   dashboardOrders: (restaurantId: string | undefined) => ['dashboard-orders', restaurantId] as const,
+  storeOperationsAttention: (restaurantId: string) => ['store-operations-attention', restaurantId] as const,
 }

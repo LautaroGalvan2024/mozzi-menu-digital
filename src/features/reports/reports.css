@@ -86,7 +86,7 @@
 .report-group-toggle[aria-expanded=true] > svg { transform: rotate(180deg); }
 .report-group-toggle > svg { margin-inline-start: auto; color: var(--admin-muted); }
 .report-group-count { min-width: 22px; border-radius: 5px; padding: 0 5px; background: var(--admin-soft); color: var(--admin-muted); font-size: 11px; text-align: center; }
-.report-attention .report-group:nth-child(2) .report-group-count { background: var(--admin-accent-soft); color: var(--admin-accent-strong); }
+.report-attention .report-group[data-group=today] .report-group-count { background: var(--admin-accent-soft); color: var(--admin-accent-strong); }
 .report-orders { margin-bottom: 8px; padding: 0; list-style: none; }
 .report-orders li + li { border-top: 1px solid var(--admin-border); }
 .report-orders a { display: grid; min-height: 45px; align-items: center; grid-template-columns: minmax(88px, .65fr) minmax(100px, 1.4fr) minmax(76px, .6fr) minmax(120px, 1.1fr) auto; gap: 4px 12px; padding: 8px 4px; font-size: 13px; }
@@ -132,3 +132,42 @@
   .report-order-date { grid-column: 2; grid-row: 2; text-align: end; }
   .report-orders svg { grid-column: 3; grid-row: 1 / span 2; }
 }
+
+.report-operation-metrics, .report-attention-overview {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+  gap: 12px;
+  margin: 14px 0;
+}
+.report-operation-metrics > div {
+  border: 1px solid var(--admin-border);
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+.report-operation-metrics dt, .report-operation-title, .report-operation-list strong {
+  color: var(--admin-ink);
+  font-size: 13px;
+  font-weight: 650;
+}
+.report-operation-metrics dd, .report-operation-list span, .report-preparation-progress {
+  color: var(--admin-muted);
+  font-size: 12px;
+}
+.report-operation-metrics .report-operation-value {
+  color: var(--admin-ink);
+  font-size: 18px;
+  font-weight: 650;
+  margin-block: 3px 5px;
+}
+.report-operation-list { display: grid; gap: 0; margin-top: 6px; }
+.report-operation-list li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 3px 10px;
+  border-bottom: 1px solid var(--admin-border);
+  padding: 7px 2px;
+  overflow-wrap: anywhere;
+}
+.report-attention-overview > section { min-width: 0; }
+.report-preparation-progress { display: block; }
