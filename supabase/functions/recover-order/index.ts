@@ -27,9 +27,20 @@ serve({
     const limit = await admin.rpc("check_order_recovery_rate_limit", { p_ip_hash: ipHash });
     if (limit.error) throw databaseApiError(limit.error);
     assertOrderRateLimitAllowed(limit.data);
+    const tokenHash = await sha256Hex(input.recoveryToken);
+    if (input.repeatStoreSlug) {
+      const repeat = await admin.rpc("get_store_repeat_order", {
+        p_action_id: input.actionId,
+        p_recovery_token_hash: tokenHash,
+        p_restaurant_slug: input.repeatStoreSlug,
+      });
+      if (repeat.error) throw databaseApiError(repeat.error);
+      if (repeat.data === null) throw recoveryUnavailable();
+      return repeat.data;
+    }
     const recovery = await admin.rpc("recover_order_confirmation", {
       p_action_id: input.actionId,
-      p_recovery_token_hash: await sha256Hex(input.recoveryToken),
+      p_recovery_token_hash: tokenHash,
     });
     if (recovery.error) throw databaseApiError(recovery.error);
     if (recovery.data === null) throw recoveryUnavailable();

@@ -2060,6 +2060,11 @@ export type Database = {
         Returns: Json
       }
       get_stage_one_features: { Args: { p_restaurant_id: string }; Returns: Json }
+      get_store_repeat_enabled: { Args: { p_restaurant_slug: string }; Returns: boolean }
+      get_store_repeat_order: {
+        Args: { p_action_id: string; p_recovery_token_hash: string; p_restaurant_slug: string }
+        Returns: Json
+      }
       get_order_metrics: {
         Args: { p_from: string; p_restaurant_id: string; p_to: string }
         Returns: Json

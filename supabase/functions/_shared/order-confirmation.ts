@@ -6,6 +6,7 @@ import { buildWhatsapp } from "./whatsapp.ts";
 const recoveryRequestSchema = z.object({
   actionId: z.string().uuid(),
   recoveryToken: z.string().length(43).regex(/^[A-Za-z0-9_-]+$/),
+  repeatStoreSlug: z.string().min(1).max(120).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).optional(),
 }).strict();
 
 export function recoveryUnavailable(): ApiError {

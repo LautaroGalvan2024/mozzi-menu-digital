@@ -87,5 +87,57 @@ reset role;
 drop trigger recovery_atomic_failure on private.order_confirmation_recovery_tokens;
 select is((select count(*) from public.orders where restaurant_id='2f000000-0000-4000-8000-000000000001'),2::bigint,'failed token write leaves no orphan order');
 select ok(not exists(select 1 from private.order_request_receipts where restaurant_id='2f000000-0000-4000-8000-000000000001' and idempotency_key='9f000000-0000-4000-8000-000000000003'),'failed token write also rolls back the idempotency receipt');
+
+-- The Store pilot reuses a still-valid confirmation capability. Its response
+-- contains only product IDs, current quantity allowances and previous line values.
+update public.restaurants set store_enabled=true,store_ordering_policy='always'
+where id in ('2f000000-0000-4000-8000-000000000001','2f000000-0000-4000-8000-000000000002');
+select is(public.get_store_repeat_enabled('recovery-tests'),false,'the pilot defaults to disabled');
+set local role service_role;
+create temporary table store_repeat_order as
+select public.create_order_transaction((select payload from recovery_payload)||jsonb_build_object(
+  'channel','store','checkoutMode','whatsapp',
+  'idempotencyKey','9f000000-0000-4000-8000-000000000005',
+  'recoveryTokenHash',repeat('7',64),
+  'recoveryExpiresAt',clock_timestamp()+interval '20 minutes',
+  'items',jsonb_build_array(jsonb_build_object(
+    'productId','4f000000-0000-4000-8000-000000000001','quantity',2,
+    'optionIds','[]'::jsonb,'notes','Synthetic line note'))
+),repeat('1',64),repeat('2',64),repeat('9',64)) response;
+select ok(public.get_store_repeat_order((select (response#>>'{order,actionId}')::uuid from store_repeat_order),
+  repeat('7',64),'recovery-tests') is null,'valid confirmation is insufficient while pilot disabled');
+reset role;
+insert into private.commerce_workflow_flags(restaurant_id,store_repeat)
+values('2f000000-0000-4000-8000-000000000001',true),('2f000000-0000-4000-8000-000000000002',true);
+set local role anon;
+select is(public.get_store_repeat_enabled('recovery-tests'),true,'published store exposes only pilot availability');
+select is(public.get_store_repeat_enabled('missing-store'),false,'unpublished or unknown slugs expose no pilot');
+reset role;
+set local role service_role;
+create temporary table store_repeat_snapshot as select public.get_store_repeat_order(
+  (select (response#>>'{order,actionId}')::uuid from store_repeat_order),repeat('7',64),'recovery-tests') result;
+select is((select result#>>'{items,0,quantity}' from store_repeat_snapshot),'2','qty is the canonical order quantity');
+select is((select result#>>'{items,0,lineTotalCents}' from store_repeat_snapshot),'2000','the previous line total is available for comparison');
+select is((select result->'stockCaps' from store_repeat_snapshot),'[]'::jsonb,'a non-stock store has no manufactured balance');
+select ok((select result::text not like '%Synthetic line note%' and result::text not like '%Synthetic customer%'
+  and result::text not like '%5491111111111%' from store_repeat_snapshot),'no contact, personal details or notes are projected');
+select ok(public.get_store_repeat_order((select (response#>>'{order,actionId}')::uuid from store_repeat_order),
+  repeat('7',64),'other-recovery-tests') is null,'valid capability stays within its store');
+select ok(public.get_store_repeat_order((select (response#>>'{order,actionId}')::uuid from store_repeat_order),
+  repeat('f',64),'recovery-tests') is null,'order ID alone cannot read the items');
+select ok(public.get_store_repeat_order((select (response#>>'{order,actionId}')::uuid from recovery_created),
+  repeat('b',64),'recovery-tests') is null,'an existing menu confirmation cannot be used in Store');
+reset role;
+update private.order_confirmation_recovery_tokens set created_at=now()-interval '32 minutes',
+  expires_at=now()-interval '3 minutes' where token_hash=repeat('7',64);
+set local role service_role;
+select ok(public.get_store_repeat_order((select (response#>>'{order,actionId}')::uuid from store_repeat_order),
+  repeat('7',64),'recovery-tests') is null,'the original recovery expiry is still enforced');
+reset role;
+select is((select count(*) from public.orders where restaurant_id='2f000000-0000-4000-8000-000000000001'),
+  3::bigint,'repeat reads did not create another order');
+select is((select count(*) from public.order_events where restaurant_id='2f000000-0000-4000-8000-000000000001'
+  and event_type='whatsapp_opened'),0::bigint,'repeat reads did not open or send WhatsApp');
+
 select * from finish();
 rollback;
