@@ -15,7 +15,9 @@ export type ShelfSignProduct = {
   quantityThreshold: QuantityThreshold | null
 }
 
-export function shelfSignPrices(product: ShelfSignProduct, now: Date) {
+type ProductPricing = Omit<ShelfSignProduct, 'id' | 'name' | 'code' | 'imagePath'>
+
+export function shelfSignPrices(product: ProductPricing, now: Date) {
   const currentUnitPriceCents = currentProductPrice(product, now)
   const quantityThreshold = product.quantityThreshold
   return {
@@ -26,7 +28,7 @@ export function shelfSignPrices(product: ShelfSignProduct, now: Date) {
   }
 }
 
-export function hasShelfSignOffer(product: ShelfSignProduct, now: Date) {
+export function hasShelfSignOffer(product: ProductPricing, now: Date) {
   const prices = shelfSignPrices(product, now)
   return prices.currentUnitPriceCents < prices.normalPriceCents || prices.threshold !== null || prices.bundles.length > 0
 }

@@ -1,5 +1,5 @@
-import { useQuery,useQueryClient } from '@tanstack/react-query'
-import { ChevronDown, CircleCheck, CircleX, Eye, EyeOff, ImageIcon, ListOrdered, MoreHorizontal, Plus, Printer, Search, Star } from 'lucide-react'
+import { useQueryClient } from '@tanstack/react-query'
+import { ChevronDown, CircleCheck, CircleX, Eye, EyeOff, ImageIcon, ListOrdered, MoreHorizontal, Plus, Printer, Star } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link, useLocation } from 'react-router'
 import { z } from 'zod'
@@ -10,57 +10,50 @@ import { PageHeader } from '../../components/PageHeader'
 import { currentProductPrice, formatMoney } from '../../lib/money'
 import { invalidateCatalogQueries } from '../../lib/catalog-cache'
 import { responsiveAssetUrls } from '../../lib/images/responsive'
-import { queryKeys } from '../../lib/queryKeys'
 import { supabase } from '../../lib/supabase/client'
-import { usePromotionBoundary } from '../../lib/usePromotionBoundary'
-import { useDebouncedValue } from '../../lib/useDebouncedValue'
 import { useRestaurantScope } from '../restaurants/RestaurantScope'
 import { useRestaurant } from '../restaurants/useRestaurant'
 import { ProductFamilies } from './ProductFamilies'
-import { safeProductSearch } from './product-search'
+import { ProductFilterBar } from './ProductFilterBar'
+import { inventoryPolicy, productPricing, saleStatus, stockDepleted } from './product-filters'
+import { hasShelfSignOffer } from './shelf-sign-pricing'
+import { useProductFilters } from './useProductFilters'
+import { PAGE_SIZE, useProductList } from './useProductList'
 import { ProductImagesExport } from './ProductImagesExport'
 import { OfferOrderDialog } from './OfferOrderDialog'
 import { ShelfSignSelectionDialog } from './ShelfSignControls'
 import './catalog-admin.css'
 
-const schema=z.object({id:z.string().uuid(),name:z.string(),code:z.string(),description:z.string(),base_price_cents:z.union([z.number(),z.string()]),promotional_price_cents:z.union([z.number(),z.string()]).nullable(),promotion_starts_at:z.string().nullable(),promotion_ends_at:z.string().nullable(),image_path:z.string().nullable(),active:z.boolean(),available:z.boolean(),featured:z.boolean(),sort_order:z.number().int(),category_id:z.string().uuid(),categories:z.object({name:z.string()}).nullable()})
 type ToggleField='available'|'active'|'featured'
-const PAGE_SIZE=50
-const productFields = 'id,name,code,description,base_price_cents,promotional_price_cents,promotion_starts_at,promotion_ends_at,image_path,active,available,featured,sort_order,category_id,categories(name)'
 
 export function ProductsPage(){
   const location = useLocation()
   const savedCode = z.object({ restaurantId: z.string(), savedCode: z.string(), savedBasePriceCents: z.number().nullable(), cleanupPending: z.boolean() }).safeParse(location.state)
-  const scope=useRestaurantScope();const restaurant=useRestaurant(scope.selected?.id);const client=useQueryClient();const[search,setSearch]=useState('');const[page,setPage]=useState(0);const[mutationError,setMutationError]=useState<string|null>(null);const[busyProductId,setBusyProductId]=useState<string|null>(null)
-  const debouncedSearch=useDebouncedValue(search,300)
+  const scope = useRestaurantScope()
+  const restaurantId = scope.selected?.id ?? ''
+  const restaurant = useRestaurant(scope.selected?.id)
+  const client = useQueryClient()
+  const [mutationError, setMutationError] = useState<string | null>(null)
+  const [busyProductId, setBusyProductId] = useState<string | null>(null)
+  const policy = inventoryPolicy(restaurant.data)
+  const controls = useProductFilters(restaurantId, policy === 'tracked')
+  const { search, filters, term, page, setPage } = controls
   const [orderEditor, setOrderEditor] = useState<string | null>(null)
   const [orderSaved, setOrderSaved] = useState<string | null>(null)
   const [shelfSignRestaurant, setShelfSignRestaurant] = useState<string | null>(null)
-  const normalizedSearch=safeProductSearch(debouncedSearch.normalize('NFC'))
-  useEffect(()=>setPage(0),[normalizedSearch,scope.selected?.id])
-  useEffect(() => setShelfSignRestaurant(null), [scope.selected?.id])
-  const query=useQuery<{ rows: z.infer<typeof schema>[]; count: number }>({
-    queryKey:[...queryKeys.products(scope.selected?.id),page,normalizedSearch],
-    enabled:Boolean(scope.selected),
-    placeholderData: (previous, previousQuery) => previousQuery?.queryKey[1] === scope.selected?.id ? previous : undefined,
-    queryFn:async({signal})=>{
-      const restaurantId = scope.selected!.id
-      const request = normalizedSearch
-        ? supabase.rpc('search_admin_products', { p_restaurant_id: restaurantId, p_search: normalizedSearch }, { get: true, count: 'exact' }).select(productFields)
-        : supabase.from('products').select(productFields, { count: 'exact' }).eq('restaurant_id', restaurantId).is('deleted_at', null)
-      const { data, error, count } = await request.order('sort_order').order('id')
-        .range(page * PAGE_SIZE, (page + 1) * PAGE_SIZE - 1).abortSignal(signal)
-      if(error)throw new Error('No se pudieron cargar los productos.')
-      const rows=z.array(schema).parse(data)
-      return{rows,count:count??rows.length}
-    },
-  })
-  const pricingTime = usePromotionBoundary((query.data?.rows ?? []).map(row => ({
-    promotionalPriceCents: row.promotional_price_cents === null ? null : Number(row.promotional_price_cents),
-    promotionStartsAt: row.promotion_starts_at, promotionEndsAt: row.promotion_ends_at,
-  })))
-  if(query.isLoading||restaurant.isLoading)return <AdminLoading label="Cargando productos…" variant="list" />;if(query.error||restaurant.error)return <ErrorPanel>{query.error?.message??restaurant.error?.message}</ErrorPanel>
-  const products=query.data?.rows??[];const total=query.data?.count??0
+  useEffect(() => { setShelfSignRestaurant(null); setMutationError(null) }, [restaurantId])
+  const query = useProductList({
+    restaurantId: restaurant.isLoading || restaurant.error ? '' : restaurantId,
+    search: term, category: filters.category, policy,
+  }, filters, page)
+  const { rows: products, count: total, pricingTime } = query
+  const lastPage = Math.max(0, Math.ceil(total / PAGE_SIZE) - 1)
+  useEffect(() => {
+    if (!query.error && !query.pending && page > lastPage) setPage(lastPage, true)
+  }, [query.error, query.pending, page, lastPage, setPage])
+  if (restaurant.isLoading) return <AdminLoading label="Cargando productos…" variant="list" />
+  if (restaurant.error) return <ErrorPanel>{restaurant.error.message}</ErrorPanel>
+  const filtered = term || filters.category || filters.availability !== 'all' || filters.noStock || filters.noPhoto || filters.offer
 
   async function toggle(id:string,field:ToggleField,value:boolean){
     const restaurantId=scope.selected?.id
@@ -75,7 +68,7 @@ export function ProductsPage(){
       await invalidateCatalogQueries(client,restaurantId)
     } catch {
       setMutationError('No se pudo confirmar el cambio. Volvé a consultar el listado antes de reintentar.')
-      await query.refetch()
+      await invalidateCatalogQueries(client, restaurantId)
     } finally { setBusyProductId(null) }
   }
 
@@ -89,12 +82,8 @@ export function ProductsPage(){
     {orderSaved && orderSaved === scope.selected?.id ? <p className="form-success mb-4" role="status">El orden de tus ofertas se guardó correctamente.</p> : null}
     <AdminDataRegion className="catalog-data-region">
     <div className="admin-toolbar catalog-command-bar">
-      <label className="catalog-command-search relative block">
-        <span className="sr-only">Buscar productos</span>
-        <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4.5 w-4.5 -translate-y-1/2 text-stone-400" aria-hidden/>
-        <input className="h-11 w-full rounded-xl border border-stone-300 bg-white pl-10 pr-4 text-sm outline-none transition duration-150 placeholder:text-stone-400 hover:border-stone-400 focus:border-orange-500 focus:ring-3 focus:ring-orange-100" placeholder="Buscar por nombre o código" value={search} onChange={(e)=>setSearch(e.target.value)}/>
-      </label>
-      <p className="catalog-command-count" role="status">{total} {total === 1 ? 'producto' : 'productos'}{query.isFetching?' · Actualizando…':''}</p>
+      <ProductFilterBar key={restaurantId} restaurantId={restaurantId} controls={controls}
+        trackStock={policy === 'tracked'} count={total} updating={query.fetching} />
       <div className="catalog-command-actions">
         <Link className="button-primary" to="/admin/catalogo/productos/nuevo"><Plus className="h-4 w-4" aria-hidden/>Nuevo producto</Link>
         <Link className="button-secondary" to={'/admin/catalogo/productos/actualizar-precios' + (search ? '?buscar=' + encodeURIComponent(search) : '')}>Actualizar precios</Link>
@@ -120,11 +109,21 @@ export function ProductsPage(){
       </div>
     </div>
     {mutationError?<p className="form-error mb-5" role="alert">{mutationError}</p>:null}
-    {products.length===0?<div className="admin-data-results admin-data-scroll"><EmptyState title={normalizedSearch ? 'Sin resultados' : 'Todavía no hay productos'} description={normalizedSearch ? 'Probá con otro nombre o código.' : 'Creá tu primer producto desde el botón de arriba.'}/></div>:<div className="admin-table-shell admin-data-results admin-data-scroll catalog-products-list rounded-xl border border-stone-200 bg-white">
+    {query.error ? <ErrorPanel>No se pudieron cargar los productos. <button type="button" className="underline" onClick={() => void query.retry()}>Reintentar</button></ErrorPanel> :
+      query.loading ? <AdminLoading label="Cargando productos…" variant="list" /> :
+      products.length === 0 ? <div className="admin-data-results admin-data-scroll">
+        <EmptyState title={filtered ? 'Sin resultados' : 'Todavía no hay productos'}
+          description={filtered ? 'Probá con otro nombre o código, o quitá algún filtro.' : 'Creá tu primer producto desde el botón de arriba.'} />
+      </div> : <div className="admin-table-shell admin-data-results admin-data-scroll catalog-products-list rounded-xl border border-stone-200 bg-white">
       <div className="catalog-product-heading" aria-hidden><span>Producto</span><div><span>Estado</span><span>Precio</span></div><span /></div>
       {products.map((row)=>{
-        const image=responsiveAssetUrls(row.image_path);const busy=busyProductId===row.id;const currentPrice = currentProductPrice({ basePriceCents: Number(row.base_price_cents), promotionalPriceCents: row.promotional_price_cents === null ? null : Number(row.promotional_price_cents), promotionStartsAt: row.promotion_starts_at, promotionEndsAt: row.promotion_ends_at }, new Date(pricingTime))
-        const hasPromotion = currentPrice < Number(row.base_price_cents)
+        const image = responsiveAssetUrls(row.image_path ?? row.product_families?.image_path ?? null)
+        const busy = busyProductId === row.id
+        const pricing = productPricing(row)
+        const currentPrice = currentProductPrice(pricing, pricingTime)
+        const hasPromotion = currentPrice < row.base_price_cents
+        const status = saleStatus(row, policy)
+        const depleted = status !== 'Sin stock' && stockDepleted(row, policy)
         return <article className="catalog-product-line" key={row.id}>
           <Link to={`/admin/catalogo/productos/${row.id}`} className="catalog-product-identity flex items-center gap-3 rounded-lg focus-visible:outline-offset-4">
             {image.src?<img src={image.src} srcSet={image.srcSet} sizes="48px" alt="" loading="lazy" decoding="async" className="h-12 w-12 shrink-0 rounded-lg border border-stone-100 object-cover"/>:<span className="grid h-12 w-12 shrink-0 place-items-center rounded-lg bg-stone-100 text-stone-400"><ImageIcon className="h-5 w-5" aria-hidden/></span>}
@@ -135,12 +134,14 @@ export function ProductsPage(){
           </Link>
           <div className="catalog-product-details">
             <p className="catalog-product-state">
-              <span className="catalog-state-badge" data-tone={!row.active ? 'neutral' : row.available ? 'success' : 'warning'}>
-                {!row.active ? 'Oculto' : row.available ? 'Disponible' : 'No disponible'}
+              <span className="catalog-state-badge" data-tone={status === 'Disponible' ? 'success' : status === 'Ficha oculta' || status === 'Categoría oculta' || status === 'Oculto' ? 'neutral' : 'warning'}>
+                {status}
               </span>
+              {depleted && <span className="catalog-state-badge" data-tone="warning">Sin stock</span>}
             </p>
             <div className="catalog-product-price text-sm font-semibold tabular-nums text-stone-950">
               <p>{formatMoney(currentPrice, restaurant.data?.currency_code, restaurant.data?.locale)}</p>
+              {!hasPromotion && hasShelfSignOffer(pricing, pricingTime) && <p className="text-xs font-normal text-stone-600">Oferta por cantidad</p>}
               {hasPromotion ? <p className="mt-0.5 text-xs font-normal text-stone-500 line-through">{formatMoney(row.base_price_cents, restaurant.data?.currency_code, restaurant.data?.locale)}</p> : null}
             </div>
           </div>
@@ -160,7 +161,7 @@ export function ProductsPage(){
         </article>
       })}
     </div>}
-    {total>PAGE_SIZE?<nav className="admin-data-pagination" aria-label="Páginas de productos"><p className="text-sm text-stone-500">Página {page+1} de {Math.max(1,Math.ceil(total/PAGE_SIZE))}</p><div className="flex gap-2"><button className="button-secondary" type="button" disabled={page===0||query.isFetching} onClick={()=>setPage(value=>Math.max(0,value-1))}>Anterior</button><button className="button-secondary" type="button" disabled={(page+1)*PAGE_SIZE>=total||query.isFetching} onClick={()=>setPage(value=>value+1)}>Siguiente</button></div></nav>:null}
+    {!query.error && total>PAGE_SIZE?<nav className="admin-data-pagination" aria-label="Páginas de productos"><p className="text-sm text-stone-500">Página {page+1} de {Math.max(1,Math.ceil(total/PAGE_SIZE))}</p><div className="flex gap-2"><button className="button-secondary" type="button" disabled={page===0||query.fetching} onClick={()=>setPage(page - 1)}>Anterior</button><button className="button-secondary" type="button" disabled={(page+1)*PAGE_SIZE>=total||query.fetching} onClick={()=>setPage(page + 1)}>Siguiente</button></div></nav>:null}
     </AdminDataRegion>
     {shelfSignRestaurant && restaurant.data?.id === shelfSignRestaurant && scope.selected?.id === shelfSignRestaurant
       ? <ShelfSignSelectionDialog key={shelfSignRestaurant} restaurant={restaurant.data} initialSearch={search} onClose={() => setShelfSignRestaurant(null)} />
