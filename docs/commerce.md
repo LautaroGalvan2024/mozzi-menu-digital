@@ -4,6 +4,14 @@ Desde **Catálogo → Productos → Ordenar ofertas**, cada comercio puede elegi
 
 El menú conserva `/r/:slug`; la tienda usa `/t/:slug`. **Tienda online** en el panel permite marcar **Publicar mi tienda online**, elegir WhatsApp, Mercado Pago o ambos y guardar. Debajo aparecen el link y el QR. Se puede publicar con WhatsApp sin conectar Mercado Pago y recibir pedidos las 24 horas o respetar los horarios. Configuración conserva los controles anteriores de publicación. Productos, precios, inventario, marca y entrega local se comparten. Carritos, intentos y recuperación se separan por canal; las claves anteriores del menú conservan compatibilidad.
 
+## Filtrar productos en el panel
+
+En **Catálogo → Productos**, combiná una búsqueda por nombre o código con **Disponibilidad**. Elegí **No disponibles** para ver qué impide la venta. Cada fila distingue los productos ocultos, la decisión de deshabilitar la venta y las restricciones del inventario.
+
+Abrí **Filtros** para elegir una categoría, buscar variantes sin foto propia ni de ficha o revisar ofertas vigentes. **Oferta activa** incluye promociones dentro del horario configurado por el comercio y precios por cantidad que generan ahorro. Con inventario activo, **Sin stock** muestra los productos con saldo registrado sin unidades libres después de las reservas. Un producto sin seguimiento queda fuera de ese filtro.
+
+Los filtros se combinan antes de dividir los resultados en páginas de 50 productos. Podés quitar cada filtro o elegir **Limpiar filtros**. **Actualizar precios** conserva la búsqueda y mantiene su propia selección para que revises el alcance antes de aplicar cambios.
+
 ## Cantidades y armado de pedidos de la tienda
 
 - En la ficha y, si el producto ya está en el carrito, en el catálogo, escribí directamente la cantidad o usá los botones. Se conserva el rango de 1 a 100 unidades por línea y la tienda sigue mostrando el cálculo de precios por cantidad.

@@ -147,7 +147,8 @@ async function adminFixture(page: Page, rows = products, showLogo = true) {
       expect(url.searchParams.get('restaurant_id')).toBe(`eq.${restaurantId}`)
       const condition = url.searchParams.get('id') ?? ''
       if (condition.startsWith('eq.')) return route.fulfill({ json: rows.find(row => row.id === condition.slice(3)) })
-      if (url.searchParams.get('select')?.includes('product_quantity_prices(')) {
+      // The admin list also reads packs, but includes their status and uses offset pagination.
+      if (url.searchParams.get('select')?.includes('product_quantity_prices(quantity,total_price_cents)')) {
         expect(url.searchParams.get('deleted_at')).toBe('is.null')
         expect(url.searchParams.get('product_quantity_prices.active')).toBe('eq.true')
         if (condition.startsWith('in.(')) {
@@ -158,7 +159,9 @@ async function adminFixture(page: Page, rows = products, showLogo = true) {
         const after = condition.startsWith('gt.') ? condition.slice(3) : ''
         return route.fulfill({ json: rows.filter(row => row.id > after).slice(0, 30) })
       }
-      const firstPage = rows.slice(0, 50)
+      const firstPage = rows.slice(0, 50).map(row => ({
+        ...row, product_quantity_prices: row.product_quantity_prices.map(pack => ({ ...pack, active: true })),
+      }))
       return route.fulfill({ json: firstPage, headers: { 'content-range': `0-${firstPage.length - 1}/${rows.length}`, 'access-control-expose-headers': 'content-range' } })
     }
     unexpected.push(`${request.method()} ${path}`)

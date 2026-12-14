@@ -629,6 +629,104 @@
 
 .catalog-product-state {
   min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.catalog-command-bar .product-filters,
+.catalog-command-bar .catalog-command-actions {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+.product-filters {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 8px;
+}
+
+.product-filters .catalog-command-search,
+.product-filter-options,
+.product-filter-summary {
+  grid-column: 1 / -1;
+}
+
+.product-filters .field, .product-filters select {
+  min-width: 0;
+  width: 100%;
+}
+
+.admin-app .product-filters .button-secondary,
+.admin-app .product-filters select {
+  min-height: 44px;
+}
+
+.product-filters [aria-expanded=true] {
+  background: #fff7ed;
+  border-color: #fb923c;
+  color: #9a3412;
+}
+
+.product-filter-options:not([hidden]), .product-filter-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: center;
+  min-width: 0;
+}
+
+.product-filter-options:not([hidden]) {
+  align-items: end;
+  padding-block: 10px 4px;
+  border-block: 1px solid var(--admin-border);
+}
+
+.product-filter-options .check-field {
+  min-height: 44px;
+  cursor: pointer;
+}
+
+.product-filter-tag, .product-filter-clear {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  max-width: 100%;
+  font-size: .8125rem;
+  font-weight: 600;
+}
+
+.product-filter-tag {
+  border-radius: 8px;
+  padding-inline: 10px;
+  color: #374151;
+  background: #f2f4f7;
+  overflow-wrap: anywhere;
+}
+
+.product-filter-tag:hover { background: #e5e7eb; }
+.product-filter-tag svg { flex-shrink: 0; }
+.product-filter-clear { color: #9a3412; text-decoration: underline; text-underline-offset: 3px; }
+
+@media (max-width: 42rem) {
+  .catalog-command-bar .catalog-command-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .catalog-command-bar .catalog-command-actions > .button-primary { grid-column: 1 / -1; }
+  .catalog-command-bar .catalog-command-actions > .button-secondary { min-width: 0; white-space: normal; }
+}
+
+@media (min-width: 42rem) {
+  .product-filters {
+    grid-template-columns: minmax(0, 1fr) minmax(10rem, 14rem) auto;
+    gap: 10px 12px;
+  }
+  .product-filters .catalog-command-search { grid-column: auto; }
+  .product-filter-options .field { width: min(40%, 18rem); }
+  .product-filter-options:not([hidden]) { gap: 8px 20px; padding-bottom: 10px; }
 }
 
 .catalog-product-details .catalog-state-badge {
