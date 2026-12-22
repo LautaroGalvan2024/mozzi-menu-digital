@@ -1,0 +1,133 @@
+.admin-app .feedback-loading {
+  min-height: 0;
+  max-width: 56rem;
+  padding: 22px;
+  display: grid;
+  gap: 16px;
+  place-items: stretch;
+  border: 1px solid var(--admin-border);
+  border-radius: var(--admin-radius);
+  background: var(--admin-surface);
+}
+
+.admin-app .feedback-loading--list {
+  max-width: none;
+  padding: 14px;
+}
+
+.admin-app .feedback-loading-label {
+  display: flex;
+  align-items: center;
+  justify-self: start;
+  gap: 8px;
+  color: var(--admin-muted);
+  font-weight: 550;
+}
+
+.admin-app .feedback-loading-label > svg {
+  color: var(--admin-accent-strong);
+  flex: none;
+}
+
+.admin-app .feedback-skeleton {
+  display: grid;
+  gap: 8px;
+}
+
+.admin-app .feedback-skeleton > i {
+  min-height: 34px;
+  border: 1px solid #e8edf0;
+  border-radius: 7px;
+  background: linear-gradient(90deg, #f5f7f8, #e9eef2 45%, #f5f7f8);
+  background-size: 200% 100%;
+  animation: admin-skeleton 1.8s ease-in-out infinite alternate;
+}
+
+.admin-app .feedback-skeleton > i:last-child {
+  width: 70%;
+}
+
+.admin-app .feedback-panel {
+  padding: 14px;
+  border-radius: var(--admin-radius);
+  box-shadow: none;
+  overflow-wrap: anywhere;
+}
+
+.admin-app .feedback-empty {
+  display: grid;
+  justify-items: center;
+  padding: clamp(18px, 4vw, 32px);
+  border-color: #cbd5dc;
+  border-radius: var(--admin-radius);
+  box-shadow: none;
+  overflow-wrap: anywhere;
+}
+
+.admin-app .feedback-empty h2 {
+  font-size: 16px;
+}
+
+.admin-app .feedback-empty p {
+  margin-top: 5px;
+}
+
+.admin-app .inline-feedback {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 10px 12px;
+  border: 1px solid var(--notice-line);
+  border-radius: 8px;
+  background: var(--notice-surface);
+  color: var(--notice-text);
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.admin-app .inline-feedback > svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.admin-app .inline-feedback > div {
+  min-width: 0;
+}
+
+.inline-feedback--success {
+  --notice-line: #a9d6bc;
+  --notice-surface: #effaf3;
+  --notice-text: #165033;
+}
+
+.inline-feedback--info {
+  --notice-line: #b5cce4;
+  --notice-surface: #f0f6fc;
+  --notice-text: #1c466c;
+}
+
+.inline-feedback--warning {
+  --notice-line: #e5c28b;
+  --notice-surface: #fff7e6;
+  --notice-text: #714311;
+}
+
+.inline-feedback--error {
+  --notice-line: #ebbbbc;
+  --notice-surface: #fff2f2;
+  --notice-text: #861e24;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .admin-app .feedback-loading svg,
+  .admin-app .feedback-skeleton > i {
+    animation: none;
+  }
+}
+
+@keyframes admin-skeleton {
+  to {
+    background-position: 100% 0;
+  }
+}

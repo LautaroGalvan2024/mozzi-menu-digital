@@ -10,7 +10,7 @@ export function AuthenticatedEntryPage() {
   if (!auth.user) return <Navigate to="/login" replace />
   if (auth.accessError) {
     return (
-      <main className="page-shell py-16">
+      <main className="auth-access-error">
         <ErrorPanel
           action={
             <button

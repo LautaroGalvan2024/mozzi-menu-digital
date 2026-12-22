@@ -89,8 +89,8 @@ export function CreateRestaurantPage() {
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Nombre interno" error={errors.name?.message}><input {...form.register('name')} /></Field>
           <Field label="Nombre comercial" error={errors.tradeName?.message}><input {...form.register('tradeName')} /></Field>
-          <Field label="Dirección del link" error={errors.slug?.message}><input {...form.register('slug')} placeholder="mi-comercio" /><p className="text-xs font-normal text-stone-500">Sin espacios ni acentos. Por ejemplo: mi-comercio.</p></Field>
-          <Field label="WhatsApp" error={errors.whatsappPhone?.message}><input type="tel" {...form.register('whatsappPhone')} placeholder="+549..." /><p className="text-xs font-normal text-stone-500">Incluí el código de país y área.</p></Field>
+          <Field label="Dirección del link" error={errors.slug?.message}><input {...form.register('slug')} placeholder="mi-comercio" /><p className="text-xs font-normal text-(--admin-muted)">Sin espacios ni acentos. Por ejemplo: mi-comercio.</p></Field>
+          <Field label="WhatsApp" error={errors.whatsappPhone?.message}><input type="tel" {...form.register('whatsappPhone')} placeholder="+549..." /><p className="text-xs font-normal text-(--admin-muted)">Incluí el código de país y área.</p></Field>
           <Field label="Descripción" wide error={errors.description?.message}><textarea rows={2} {...form.register('description')} /></Field>
           <Field label="Dirección" error={errors.address?.message}><input {...form.register('address')} /></Field>
           <Field label="Ciudad" error={errors.city?.message}><input {...form.register('city')} /></Field>
@@ -101,7 +101,7 @@ export function CreateRestaurantPage() {
           <Field label="Nombre completo" error={errors.adminName?.message}><input autoComplete="name" {...form.register('adminName')} /></Field>
           <Field label="Correo" error={errors.adminEmail?.message}><input type="email" autoComplete="email" {...form.register('adminEmail')} /></Field>
         </div>
-        <p className="mt-3 text-xs text-stone-500">Recibirá por correo una invitación para crear su contraseña.</p>
+        <p className="mt-3 text-xs text-(--admin-muted)">Recibirá por correo una invitación para crear su contraseña.</p>
       </FormSection>
       <details className="admin-disclosure" ref={optionalSection}>
         <summary>Opciones del comercio <span className="ml-2 font-normal text-stone-500">Opcional</span></summary>
@@ -114,7 +114,7 @@ export function CreateRestaurantPage() {
               <Field label={`Envío inicial (${currency})`} error={errors.initialDeliveryFee?.message}><input inputMode="decimal" {...form.register('initialDeliveryFee')} /></Field>
               <Field label="Preparación (minutos)" error={errors.defaultPreparationMinutes?.message}><input type="number" min="5" max="240" {...form.register('defaultPreparationMinutes', { valueAsNumber: true })} /></Field>
             </div>
-            <p className="mt-2 text-xs text-stone-500">Escribí el importe final. Por ejemplo: 1500,50. Dejá 0 si no corresponde.</p>
+            <p className="mt-2 text-xs text-(--admin-muted)">Escribí el importe final. Por ejemplo: 1500,50. Dejá 0 si no corresponde.</p>
             <div className="mt-4 flex flex-wrap gap-5">
               <label className="check-field"><input type="checkbox" {...form.register('deliveryEnabled')} />Envío</label>
               <label className="check-field"><input type="checkbox" {...form.register('pickupEnabled')} />Retiro</label>

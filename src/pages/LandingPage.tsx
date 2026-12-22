@@ -3,6 +3,7 @@ import { useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { MozziBrand } from '../components/MozziBrand'
 import { commercePath, type CommerceChannel } from '../lib/commerce-channel'
+import '../components/mozzi-identity.css'
 import './landing.css'
 
 export function LandingPage() {

@@ -22,6 +22,7 @@ import { PAGE_SIZE, useProductList } from './useProductList'
 import { ProductImagesExport } from './ProductImagesExport'
 import { OfferOrderDialog } from './OfferOrderDialog'
 import { ShelfSignSelectionDialog } from './ShelfSignControls'
+import './catalog-tools.css'
 import './catalog-admin.css'
 
 type ToggleField='available'|'active'|'featured'

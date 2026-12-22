@@ -98,3 +98,11 @@
   .order-date-fields { grid-template-columns: minmax(0, 1fr); }
   .order-detail-content .order-detail-summary { grid-template-columns: minmax(0, 1fr); }
 }
+
+@media (max-width: 430px) {
+  .admin-app .field > .order-reversal-kind {
+    font-size: clamp(13px, 3.5vw, 15px);
+    padding-inline: 6px;
+    letter-spacing: -.02em;
+  }
+}

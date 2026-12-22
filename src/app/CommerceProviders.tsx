@@ -6,6 +6,7 @@ import { SellerReferralBanner, SellerReferralProvider } from '../features/seller
 import type { CommerceChannel } from '../lib/commerce-channel'
 import { env } from '../lib/env'
 import { createAppQueryClient } from './query-client'
+import './commerce-theme.css'
 
 export const commerceQueryClient = createAppQueryClient()
 

@@ -19,6 +19,7 @@ import { readPaymentRecovery } from './payment-recovery'
 import { StoreCategoryFilters } from './StoreCategoryFilters'
 import { StoreQuantityInput } from './StoreQuantityInput'
 import { productBenefit, purchasablePrice, StoreProductConfigurator, StoreProductMedia, StoreServerTimeContext, useStoreServerTime } from './StoreProductConfigurator'
+import './store-theme.css'
 import './public-store.css'
 
 const ActiveCampaignBanners = lazy(() => import('../campaigns/ActiveCampaignBanners').then(module => ({ default: module.ActiveCampaignBanners })))

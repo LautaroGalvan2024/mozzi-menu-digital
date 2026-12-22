@@ -1,5 +1,6 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
 import { routePublicCatalog } from './public-catalog-fixture'
+import { expectMerchantTheme, expectSolidButtonContrast } from './commerce-theme'
 
 const restaurantId = '11000000-0000-4000-8000-000000000001'
 const categoryId = '12000000-0000-4000-8000-000000000001'
@@ -109,6 +110,7 @@ for (const target of ['?ver=productos', '#store-products']) {
 
 async function addRedVariant(page: Page, testInfo?: TestInfo, path = '/t/casa-movil') {
   await page.goto(path)
+  await expectMerchantTheme(page.locator('.public-store'), catalog.restaurant)
   await expect(page.getByRole('heading', { name: 'Funda de silicona' })).toHaveCount(1)
   await page.getByRole('link', { name: 'Ver Funda de silicona' }).click()
   if (testInfo) await page.screenshot({ path: testInfo.outputPath('store-detail.png'), fullPage: true })
@@ -123,8 +125,10 @@ async function addRedVariant(page: Page, testInfo?: TestInfo, path = '/t/casa-mo
   })).toBe(true)
   await page.getByRole('link', { name: /Ver carrito · 1/ }).click()
   await expect(page).toHaveURL(/\/t\/casa-movil\/carrito$/)
+  await expectMerchantTheme(page.locator('.store-cart-page'), catalog.restaurant)
   if (testInfo) await page.screenshot({ path: testInfo.outputPath('store-cart.png'), fullPage: true })
   await page.getByRole('link', { name: 'Continuar' }).click()
+  await expectMerchantTheme(page.locator('.store-checkout-page'), catalog.restaurant)
   await page.getByLabel('Nombre y apellido').fill('Ana Pérez')
   await page.getByLabel('Teléfono').fill('+5493492123456')
 }
@@ -361,6 +365,7 @@ test('store variants and WhatsApp checkout share catalog while keeping menu cart
   await page.screenshot({ path: testInfo.outputPath('store-checkout-mobile.png'), fullPage: true })
   await page.getByRole('button', { name: 'Generar pedido' }).click()
   await expect(page).toHaveURL(/\/t\/casa-movil\/pedido-generado$/)
+  await expectMerchantTheme(page.locator('.store-confirmation'), catalog.restaurant)
   await expect(page.getByRole('button', { name: 'Abrir WhatsApp', exact: true })).toBeVisible()
   expect(received).toMatchObject({ channel: 'store', checkoutMode: 'whatsapp', items: [{ productId: redId, quantity: 1 }] })
   expect(await page.evaluate(() => localStorage.getItem('mozzi:cart:casa-movil'))).toBe('[]')
@@ -411,6 +416,7 @@ test('store online checkout confirms server total and ignores forged provider su
   await page.getByRole('button', { name: 'Continuar al pago' }).click()
   await expect(page.getByRole('heading', { name: 'Pago pendiente de confirmación' })).toBeVisible()
   expect(received).toMatchObject({ channel: 'store', checkoutMode: 'online', items: [{ productId: redId, quantity: 1 }] })
+  await expect(page.locator('.store-payment')).not.toHaveCSS('--commerce-primary', catalog.restaurant.primaryColor)
   await expect(page.getByRole('link', { name: 'Continuar en Mercado Pago' })).toHaveAttribute('href', summary.payment.checkoutUrl)
   await page.goto(`/t/casa-movil/pago?status=approved&payment_id=untrusted&order=${actionId}`)
   await expect(page.getByRole('heading', { name: 'Pago pendiente de confirmación' })).toBeVisible()
@@ -530,5 +536,47 @@ for (const scenario of [{ width: 360, brand: '#184C39', withCover: false }, { wi
     await expect(page.getByRole('radio', { name: /Pedir por WhatsApp/ })).toBeChecked()
     await expect(page.getByRole('button', { name: 'Generar pedido' })).toBeVisible()
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  })
+}
+
+for (const colorScheme of ['light', 'dark'] as const) {
+  test(`a wholesale offer stays legible and operable with reduced motion in ${colorScheme} mode`, async ({ page }) => {
+    const restaurant = { ...catalog.restaurant, primaryColor: '#FFF03A', secondaryColor: '#120A21' }
+    const charger = {
+      ...product(simpleId, 'Único', 250_000),
+      name: 'Cargador',
+      family: null,
+      variantAttributes: {},
+      quantityThreshold: { minimumQuantity: 6, unitPriceCents: 213_000 },
+    }
+    const categories = [{ ...catalog.categories[0], products: [charger] }]
+    await routePublicCatalog(page, { ...catalog, restaurant, categories }, restaurant.slug, 'store')
+    await page.setViewportSize({ width: 320, height: 740 })
+    await page.emulateMedia({ reducedMotion: 'reduce', colorScheme })
+    await page.goto('/t/casa-movil')
+    await expectMerchantTheme(page.locator('.public-store'), restaurant)
+
+    const shelf = page.getByRole('region', { name: 'Ofertas para aprovechar' })
+    const card = shelf.getByRole('article')
+    await expect(card).toHaveCSS('animation-name', 'none')
+    await expect(card.getByText('Desde 6 unidades')).toBeVisible()
+    await expect(card.getByText(/2\.130,00 c\/u/)).toBeVisible()
+    const add = card.getByRole('button', { name: 'Agregar' })
+    await expectSolidButtonContrast(add)
+    await add.focus()
+    await expect(add).toBeFocused()
+    await expect(add).not.toHaveCSS('outline-style', 'none')
+    await add.press('Enter')
+
+    const quantity = card.getByRole('textbox', { name: 'Cantidad de Cargador' })
+    const cart = page.getByRole('link', { name: /Ver carrito ·/ })
+    for (const [units, total] of [['5', '12.500,00'], ['6', '12.780,00'], ['7', '14.910,00'], ['5', '12.500,00']] as const) {
+      await quantity.fill(units)
+      await quantity.press('Enter')
+      await expect(cart).toContainText(total)
+    }
+    await cart.click()
+    await expectMerchantTheme(page.locator('.store-cart-page'), restaurant)
+    await expect(page.getByRole('link', { name: 'Continuar' })).toBeEnabled()
   })
 }

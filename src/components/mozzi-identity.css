@@ -1,0 +1,14 @@
+/* Only Mozzi-owned screens use these colors. Public commerce pages keep their own theme. */
+
+.admin-app,
+.mozzi-landing,
+.not-found,
+.auth-access-error {
+  --mozzi-night: #11131d;
+  --mozzi-ribbon: url("./mozzi-ribbon.svg");
+  --mozzi-glow: radial-gradient(ellipse at 92% 4%, #ab461e 0, transparent 31%),
+    radial-gradient(ellipse at 7% 82%, #793015, transparent 30%),
+    linear-gradient(125deg, #171622, #10131d 56%, #28202c);
+  --mozzi-disabled-text: #525b6a;
+  --mozzi-disabled-surface: #e6e9ef;
+}

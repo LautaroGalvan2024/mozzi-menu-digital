@@ -17,7 +17,7 @@ export function RequireAuth({ superAdmin = false }: RequireAuthProps) {
   }
   if (auth.accessError) {
     return (
-      <main className="page-shell py-16">
+      <main className="auth-access-error">
         <ErrorPanel
           action={
             <button
@@ -36,7 +36,7 @@ export function RequireAuth({ superAdmin = false }: RequireAuthProps) {
   }
   if (!auth.profile?.active) {
     return (
-      <main className="page-shell py-16">
+      <main className="auth-access-error">
         <ErrorPanel title="Acceso deshabilitado">
           Tu perfil no está activo. Contactá a un administrador o cerrá la sesión.
           <button

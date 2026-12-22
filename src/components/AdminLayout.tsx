@@ -77,7 +77,7 @@ export function AdminLayout() {
   return <div className="admin-app">
     <a className="admin-skip-link" href="#admin-content">Ir al contenido</a>
     <aside ref={sidebar} className={`admin-sidebar ${open ? 'is-open' : ''}`} role={open ? 'dialog' : undefined} aria-modal={open ? true : undefined} aria-label="Navegación del panel" id="admin-navigation">
-      <div className="admin-sidebar-brand"><MozziBrand /><button type="button" className="icon-button lg:hidden" onClick={() => setOpen(false)} aria-label="Cerrar navegación"><X className="h-5 w-5" aria-hidden /></button></div>
+      <div className="admin-sidebar-brand"><MozziBrand surface="dark" /><button type="button" className="icon-button lg:hidden" onClick={() => setOpen(false)} aria-label="Cerrar navegación"><X className="h-5 w-5" aria-hidden /></button></div>
       <div className="admin-commerce-switch">
         <label htmlFor="restaurant-select">Tu comercio</label>
         <div className="relative"><select id="restaurant-select" value={scope.selected?.id ?? ''} onChange={event => { scope.selectRestaurant(event.target.value); setOpen(false) }}>{scope.choices.map(choice => <option value={choice.id} key={choice.id}>{choice.name}</option>)}</select><ChevronDown className="pointer-events-none absolute right-0 top-2 h-4 w-4" aria-hidden /></div>

@@ -1,0 +1,198 @@
+.menu-experience :is(a, button, summary, select) {
+  touch-action: manipulation;
+}
+
+.menu-experience :focus-visible,
+.menu-experience .choice-card:has(input:focus-visible) {
+  outline: 3px solid var(--menu-action);
+  outline-offset: 2px;
+}
+
+.menu-experience :is(a, button, .choice-card):focus-visible {
+  box-shadow: 0 0 0 3px var(--menu-surface);
+}
+
+.menu-experience :is(.button-primary, .menu-primary-action, .menu-cart-dock) {
+  min-height: 50px;
+  background: var(--menu-action);
+  color: var(--menu-on-action);
+  box-shadow: var(--menu-action-shadow);
+  border-radius: var(--menu-control-radius);
+  font-size: 15px;
+  font-weight: 680;
+  letter-spacing: -.014em;
+  font-variant-numeric: tabular-nums;
+}
+
+.menu-experience :is(.button-primary, .menu-primary-action) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 11px 18px;
+  border: 1px solid transparent;
+}
+
+.menu-experience .menu-primary-action {
+  width: 100%;
+}
+
+.menu-experience :is(.button-primary, .menu-primary-action, .menu-cart-dock):hover:not(:disabled) {
+  background: var(--menu-hover);
+}
+
+.menu-experience :is(.button-primary, .menu-primary-action):disabled {
+  background: #e8ebf0;
+  color: #50566a;
+  border-color: #c9d0db;
+  box-shadow: none;
+}
+
+.menu-experience .button-secondary {
+  min-height: 46px;
+  border: 1px solid var(--menu-line);
+  border-radius: var(--menu-control-radius);
+  background: var(--menu-surface);
+  color: var(--menu-deep);
+  box-shadow: 0 2px 4px #121a4207;
+  font-size: 14px;
+  font-weight: 640;
+}
+
+.menu-experience .button-secondary:hover:not(:disabled) {
+  background: var(--menu-selected);
+  border-color: var(--menu-action);
+}
+
+.menu-experience .icon-button {
+  flex-shrink: 0;
+  color: var(--menu-muted);
+}
+
+.menu-experience .icon-button:hover {
+  background: var(--menu-selected);
+  color: var(--menu-ink);
+}
+
+.menu-experience :is(.quantity-button, .quantity-button-small) {
+  width: 44px;
+  height: 44px;
+  background: var(--menu-selected);
+  color: var(--menu-action);
+}
+
+.menu-experience :is(.quantity-button, .quantity-button-small):focus-visible {
+  outline-offset: -3px;
+}
+
+.menu-experience .quantity-button-small:first-child {
+  border-radius: 11px 0 0 11px;
+}
+
+.menu-experience .quantity-button-small:last-child {
+  border-radius: 0 11px 11px 0;
+}
+
+.menu-experience :is(.field, .choice-card) {
+  min-width: 0;
+  font-size: 14px;
+  color: var(--menu-ink);
+}
+
+.menu-experience :is(.field, .menu-search) :is(input, textarea, select) {
+  min-height: 46px;
+  min-width: 0;
+  background: var(--menu-inset);
+  border: 1px solid var(--menu-input-line);
+  border-radius: var(--menu-control-radius);
+  color: var(--menu-ink);
+  font-size: 16px;
+  box-shadow: 0 1px 2px rgb(11 21 40 / 3%);
+}
+
+.menu-experience :is(input, textarea)::placeholder {
+  color: var(--menu-muted);
+  opacity: 1;
+}
+
+.menu-experience :is(.menu-search, .field) :is(input, textarea, select):focus {
+  background: var(--menu-surface);
+  border-color: var(--menu-action);
+  box-shadow: 0 0 0 3px var(--menu-chip);
+}
+
+.menu-experience :is(input[type='radio'], input[type='checkbox']) {
+  accent-color: var(--menu-action);
+}
+
+.menu-experience .choice-card {
+  min-height: 74px;
+  background: var(--menu-surface);
+  border-color: var(--menu-line);
+  border-radius: var(--menu-control-radius);
+}
+
+.menu-experience .choice-card svg {
+  color: var(--menu-action);
+}
+
+.menu-experience .choice-card small {
+  color: var(--menu-muted);
+  font-size: 13px;
+}
+
+.menu-experience :is(.choice-card, .product-dialog fieldset label):hover {
+  background: var(--menu-paper);
+  border-color: var(--menu-action);
+}
+
+.menu-experience :is(.choice-card-selected, .product-dialog fieldset label:has(input:checked)) {
+  border-color: var(--menu-action);
+  background: var(--menu-selected);
+  box-shadow: inset 0 0 0 1px var(--menu-action);
+}
+
+.menu-experience .field > small {
+  color: var(--menu-danger);
+}
+
+@media (min-width: 768px) {
+  .menu-experience .field :is(input, textarea, select) {
+    font-size: 15px;
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  .menu-experience .button-secondary {
+    background: var(--menu-inset);
+    color: var(--menu-action);
+  }
+
+  .menu-experience :is(.quantity-button, .quantity-button-small) {
+    background: var(--menu-inset);
+  }
+
+  .menu-experience :is(.menu-search, .field) :is(input, textarea, select):focus {
+    background: var(--menu-inset);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--menu-action) 21%, transparent);
+  }
+}
+
+@media (hover: hover) {
+  .menu-experience :is(.quantity-button, .quantity-button-small):hover {
+    background: var(--menu-action);
+    color: var(--menu-on-action);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .menu-experience :is(a, button, .choice-card) {
+    transition: background-color .16s, color .16s, border-color .16s, box-shadow .16s, transform .16s;
+  }
+}
+
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .menu-experience :is(.menu-cart-dock, .button-primary, .menu-share):hover:not(:disabled) {
+    transform: translateY(-1px);
+  }
+}

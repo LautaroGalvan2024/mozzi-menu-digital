@@ -15,6 +15,7 @@ import type { PublicCatalogMeta, PublicMenu } from '../../types/domain'
 import { MenuIdentity } from '../public-menu/MenuIdentity'
 import { formatDeliveryDate } from '../delivery/delivery-schedule'
 import '../public-menu/menu-experience.css'
+import '../store/store-theme.css'
 import '../store/store-purchase.css'
 
 const storeWhatsappStages = {

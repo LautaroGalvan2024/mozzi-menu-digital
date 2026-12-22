@@ -25,7 +25,7 @@ const RestaurantHoursDialog = lazy(() => import('./RestaurantHoursDialog').then(
 
 function RecentOrderLink({ slug }: { slug: string }) {
   const [reference] = useState(() => readOrderRecovery(slug))
-  return reference ? <div className="page-shell py-3"><Link className="block rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm font-semibold text-emerald-900 underline" to={`/r/${slug}/pedido-generado`}>Recuperar mi último pedido y el mensaje de WhatsApp</Link></div> : null
+  return reference ? <div className="page-shell py-3"><Link className="menu-recovery-link rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm font-semibold text-emerald-900 underline" to={`/r/${slug}/pedido-generado`}>Recuperar mi último pedido y el mensaje de WhatsApp</Link></div> : null
 }
 
 const INITIAL_VISIBLE_GROUPS = 12
@@ -180,9 +180,9 @@ export function PublicMenuPage() {
         <div className="page-shell menu-browse-inner">
           <label className="menu-search relative block">
             <span className="sr-only">Buscar en el menú</span>
-            <Search className="pointer-events-none absolute left-3.5 top-3 h-5 w-5 text-stone-400" aria-hidden />
+            <Search className="pointer-events-none absolute left-3.5 h-5 w-5" aria-hidden />
             <input
-              className="h-11 w-full rounded-2xl border border-stone-300 bg-white pl-11 pr-4 text-sm text-stone-950 shadow-sm outline-none transition placeholder:text-stone-400 hover:border-stone-400 focus:border-[var(--brand)] focus:ring-3 focus:ring-[var(--brand)]/15"
+              className="w-full pl-11 pr-4 outline-none"
               value={search}
               onChange={(event) => setSearch(event.target.value)}
               placeholder="Buscar platos, bebidas…"
@@ -195,7 +195,6 @@ export function PublicMenuPage() {
               type="button"
               aria-pressed={!categoryId}
               onClick={() => setCategoryId('')}
-              className={`shrink-0 rounded-full border px-4 py-2 text-sm font-semibold shadow-sm transition ${!categoryId ? 'border-[var(--brand)] bg-stone-950 text-white' : 'border-stone-300 bg-white text-stone-800 hover:border-[var(--brand)]'}`}
             >Todos</button>
             {catalog.meta.data.categories.map((category) => (
               <button
@@ -203,7 +202,6 @@ export function PublicMenuPage() {
                 key={category.id}
                 aria-pressed={categoryId === category.id}
                 onClick={() => setCategoryId(category.id)}
-                className={`shrink-0 rounded-full border px-4 py-2 text-sm font-semibold shadow-sm transition ${categoryId === category.id ? 'border-[var(--brand)] bg-stone-950 text-white' : 'border-stone-300 bg-white text-stone-800 hover:border-[var(--brand)] hover:bg-stone-50'}`}
               >
                 {category.name}
               </button>
@@ -215,8 +213,8 @@ export function PublicMenuPage() {
       <main className="page-shell menu-catalog-content">
           <section className="scroll-mt-40">
             <div className="menu-section-heading">
-              <h2 className="font-display text-2xl font-bold tracking-tight text-stone-950 sm:text-[1.7rem]">{selectedCategory?.name ?? (debouncedSearch.trim() ? 'Resultados' : 'Todos los productos')}</h2>
-              {selectedCategory?.description ? <p className="mt-1 max-w-2xl text-sm leading-5 text-stone-600">{selectedCategory.description}</p> : null}
+              <h2>{selectedCategory?.name ?? (debouncedSearch.trim() ? 'Resultados' : 'Todos los productos')}</h2>
+              {selectedCategory?.description ? <p className="mt-1.5 max-w-2xl text-sm leading-5 text-stone-600">{selectedCategory.description}</p> : null}
             </div>
             <div className="menu-product-grid">
               {cards.map(({ group, product, price, available }) => {
@@ -225,7 +223,7 @@ export function PublicMenuPage() {
                 return (
                   <article
                     key={group.id}
-                    className={`menu-product-card group ${image.src ? '' : 'menu-product-no-photo'}`}
+                    className={`menu-product-card ${image.src ? '' : 'menu-product-no-photo'}`}
                   >
                     <button
                       className="menu-product-button disabled:cursor-not-allowed"
@@ -234,15 +232,15 @@ export function PublicMenuPage() {
                     >
                       <div className="menu-product-copy">
                         <div className="menu-product-title">
-                          <h3 className="font-display text-lg font-bold leading-tight text-stone-950">{product.family?.name ?? product.name}</h3>
-                          {product.featured ? <span className="shrink-0 rounded-full border px-2 py-1 text-[10px] font-bold uppercase tracking-wide text-stone-900" style={{ backgroundColor: 'color-mix(in srgb, var(--brand) 15%, white)', borderColor: 'color-mix(in srgb, var(--brand) 45%, #d6d3d1)' }}>Favorito</span> : null}
+                          <h3>{product.family?.name ?? product.name}</h3>
+                          {product.featured ? <span className="font-bold uppercase">Favorito</span> : null}
                         </div>
-                        <p className="mt-2 line-clamp-2 text-sm leading-5 text-stone-600">{product.description}</p>
-                        <div className="menu-product-price mt-auto pt-3">
-                          <p className="font-display text-base font-bold text-stone-950">{group.variants.length > 1 ? 'Desde ' : ''}{formatMoney(price, restaurant.currencyCode, restaurant.locale)}</p>
-                          {price === currentProductPrice(product) && price !== product.basePriceCents ? <p className="mt-0.5 text-xs text-stone-400 line-through">{formatMoney(product.basePriceCents, restaurant.currencyCode, restaurant.locale)}</p> : null}
-                          {hasQuantityPromotion ? <span className="mt-1.5 inline-flex rounded-full bg-emerald-50 px-2 py-1 text-[11px] font-bold text-emerald-800">Promos por cantidad</span> : null}
-                          {!available ? <span className="mt-2 inline-flex rounded-full bg-stone-200 px-2 py-1 text-xs font-bold text-stone-700">Agotado</span> : null}
+                        <p className="line-clamp-2">{product.description}</p>
+                        <div className="menu-product-price mt-auto">
+                          <p>{group.variants.length > 1 ? 'Desde ' : ''}{formatMoney(price, restaurant.currencyCode, restaurant.locale)}</p>
+                          {price === currentProductPrice(product) && price !== product.basePriceCents ? <p className="mt-0.5 line-through">{formatMoney(product.basePriceCents, restaurant.currencyCode, restaurant.locale)}</p> : null}
+                          {hasQuantityPromotion ? <span>Promos por cantidad</span> : null}
+                          {!available ? <span className="menu-sold-out">Agotado</span> : null}
                         </div>
                       </div>
                       {image.src ? (
@@ -256,7 +254,7 @@ export function PublicMenuPage() {
               })}
             </div>
           </section>
-        {cards.length === 0 ? <p className="rounded-3xl border border-stone-200 bg-white p-8 text-center text-sm text-stone-600 shadow-sm">No hay productos que coincidan con la búsqueda.</p> : null}
+        {cards.length === 0 ? <p className="menu-no-results p-8 text-center text-sm text-stone-600">No hay productos que coincidan con la búsqueda.</p> : null}
         {hasMoreProducts ? <div className="mt-7 flex justify-center"><button type="button" className="button-secondary min-w-40" disabled={catalog.pages.isFetchingNextPage} onClick={loadMoreProducts}>{catalog.pages.isFetchingNextPage ? 'Cargando…' : 'Ver más productos'}</button></div> : null}
       </main>
 
@@ -264,7 +262,7 @@ export function PublicMenuPage() {
         <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 px-3 pt-3 sm:px-4" style={{ paddingBottom: 'calc(0.75rem + env(safe-area-inset-bottom))' }}>
           <Link
             to={`/r/${restaurant.slug}/carrito`}
-            className="menu-cart-dock pointer-events-auto mx-auto flex min-h-14 max-w-xl items-center justify-between gap-4 px-4 font-bold text-white sm:px-5"
+            className="menu-cart-dock pointer-events-auto mx-auto flex max-w-xl items-center justify-between gap-4 px-4 sm:px-5"
           >
             <span className="flex items-center gap-2"><ShoppingBag className="h-5 w-5" aria-hidden />Ver carrito · {cart.itemCount}</span>
             <span className="shrink-0">{formatMoney(cart.subtotalCents, restaurant.currencyCode, restaurant.locale)}</span>
