@@ -40,8 +40,8 @@ function catalog(now: number) {
 
 const normalize = (term: string) => term.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '')
 
-async function openProducts(page: Page, mode: Mode) {
-  const { unexpected } = await offerOrderFixture(page)
+async function openProducts(page: Page, mode: Mode, storeEnabled = true) {
+  const { unexpected } = await offerOrderFixture(page, undefined, storeEnabled)
   const now = Date.now()
   // Fijar la hora sin interrumpir la espera del buscador.
   await page.clock.setFixedTime(new Date(now))
@@ -51,7 +51,7 @@ async function openProducts(page: Page, mode: Mode) {
     whatsapp_phone_e164: '+5491100000000', address: '', city: '', timezone: 'America/Argentina/Cordoba', currency_code: 'ARS',
     locale: 'es-AR', logo_path: null, cover_path: null, primary_color: '#246748', secondary_color: '#edf6ef',
     delivery_enabled: true, pickup_enabled: true, minimum_order_cents: 0, default_preparation_minutes: 30,
-    public_menu_enabled: true, store_enabled: true, updated_at: new Date(now).toISOString(),
+    public_menu_enabled: true, store_enabled: storeEnabled, updated_at: new Date(now).toISOString(),
     inventory_mode: mode === 'counting' ? 'enforced' : mode, inventory_cutover_id: mode === 'counting' ? id(20) : null,
   } }))
   await page.route('**/rest/v1/categories?**', route => {
@@ -145,6 +145,25 @@ test.describe('Productos del panel', () => {
 
   test.describe('en celular', () => {
     test.use({ viewport: { width: 360, height: 800 }, isMobile: true, hasTouch: true })
+
+    test('mantiene los filtros táctiles y las acciones completas cuando la tienda está desactivada', async ({ page }) => {
+      const ui = await openProducts(page, 'never_enabled', false)
+      await expect(ui.names.first()).toBeVisible()
+      await expect(page.getByRole('button', { name: 'Ordenar ofertas' })).toHaveCount(0)
+      await ui.toggle.tap()
+      for (const name of ['Sin foto', 'Oferta activa']) {
+        const label = page.locator('label').filter({ has: page.getByRole('checkbox', { name }) })
+        expect(await label.evaluate(node => node.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44)
+      }
+      await ui.toggle.tap()
+      await page.getByText('Más acciones', { exact: true }).tap()
+      for (const name of ['Impresión para góndola', 'Descargar imágenes']) {
+        await expect(page.getByRole('button', { name, exact: true })).toBeInViewport({ ratio: 1 })
+      }
+      await page.keyboard.press('Escape')
+      await expect(page.getByText('Más acciones', { exact: true })).toBeFocused()
+      expect(ui.unexpected).toEqual([])
+    })
 
     test('separa reserva total, cero, oculto y disponibilidad manual', async ({ page }, testInfo) => {
       const ui = await openProducts(page, 'enforced')

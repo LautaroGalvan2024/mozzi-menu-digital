@@ -245,7 +245,7 @@ export function OrderDetailPage() {
             <button className="button-primary" disabled={busy||!received} onClick={() => void mutate('complete_order')}><CheckCircle2 className="h-4 w-4" />{order.fulfillment_type==='delivery'?'Confirmar recepción':'Confirmar retiro'}</button>
           </div>
           <details className="admin-disclosure mt-5"><summary>Cancelar pedido</summary><div className="mt-4 flex flex-col gap-3">
-            <input aria-label="Motivo de cancelación" disabled={busy} className="h-11 flex-1 rounded-xl border border-stone-300 px-3" placeholder="Motivo de cancelación" maxLength={300} value={cancelReason} onChange={(event) => setCancelReason(event.target.value)} />
+            <input aria-label="Motivo de cancelación" disabled={busy} className="min-h-11 rounded-xl border border-stone-300 px-3" placeholder="Motivo de cancelación" maxLength={300} value={cancelReason} onChange={(event) => setCancelReason(event.target.value)} />
             <button className="button-danger" disabled={busy} onClick={() => void mutate('cancel_order')}><XCircle className="h-4 w-4" />Cancelar{order.inventory_tracked?' y liberar reserva':''}</button>
           </div>{order.checkout_mode === 'online' ? <p className="mt-3 text-xs text-stone-500">Cancelar un pedido no devuelve el pago. Los reintegros se gestionan en Mercado Pago.</p> : null}</details>
         </section> : null}

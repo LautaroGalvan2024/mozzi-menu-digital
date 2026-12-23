@@ -3,7 +3,7 @@
   min-height: 100dvh;
   align-items: center;
   padding: clamp(1.5rem, 6vw, 5rem);
-  background: var(--mozzi-ribbon), var(--mozzi-glow);
+  background: linear-gradient(#10121d66, #10121d66), var(--mozzi-ribbon), var(--mozzi-glow);
   color: #fff;
   background-size: cover;
 }

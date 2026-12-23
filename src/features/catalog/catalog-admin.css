@@ -659,6 +659,10 @@
   align-items: end;
 }
 
+.admin-app :is(.catalog-category-order, .product-filter-options) .check-field {
+  min-height: 44px;
+}
+
 .admin-app .catalog-product-actions-menu {
   width: min(15rem, calc(100vw - 44px));
 }
@@ -754,8 +758,18 @@
 
 @media (max-width: 42rem) {
   .catalog-command-bar .catalog-command-actions {
+    position: relative;
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  /* Anchor to both columns. Without the store-only offer action, the trigger is on the left. */
+  .catalog-command-actions .catalog-command-menu {
+    position: static;
+  }
+
+  .catalog-command-actions .catalog-command-menu-popover {
+    max-width: 100%;
   }
 
   .catalog-command-bar .catalog-command-actions > .button-primary {

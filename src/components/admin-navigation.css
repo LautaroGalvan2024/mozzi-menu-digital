@@ -379,13 +379,10 @@
   }
 
   .admin-nav-link,
-  .admin-nav-group > summary {
-    min-height: 44px;
-  }
-
+  .admin-nav-group > summary,
   .admin-account-action,
   .admin-nav-group .admin-nav-link {
-    min-height: 40px;
+    min-height: 44px;
   }
 }
 

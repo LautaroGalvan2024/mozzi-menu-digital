@@ -2,7 +2,7 @@
   min-height: 100dvh;
   color: #fff;
   background-color: var(--mozzi-night);
-  background-image: linear-gradient(90deg, #10121dd0 0%, transparent 85%),
+  background-image: linear-gradient(90deg, #10121dd0 0%, #10121d99 85%),
     var(--mozzi-ribbon), var(--mozzi-glow);
   background-size: cover;
   background-position: center;
