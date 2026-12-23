@@ -1,10 +1,11 @@
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { defineConfig } from 'vitest/config'
+import { previousAssets } from './build/previous-assets.ts'
 
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), previousAssets()],
   build: {
     sourcemap: false,
     // The CI budget check follows Vite's real static-import graph instead of
@@ -35,7 +36,7 @@ export default defineConfig({
     },
   },
   test: {
-    include: ['src/**/*.test.{ts,tsx}'],
+    include: ['src/**/*.test.{ts,tsx}', 'build/*.test.ts'],
     environment: 'jsdom',
     setupFiles: './src/tests/setup.ts',
     css: true,
