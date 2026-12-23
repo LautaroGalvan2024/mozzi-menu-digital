@@ -1,18 +1,25 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
+import { createMemoryRouter, MemoryRouter, Route, RouterProvider, Routes, useLocation } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { checkoutBusinessRequest, checkoutRequestFingerprint, getCheckoutAttemptKey, recordCheckoutAttempt } from '../../lib/checkout-attempt'
+import { readOrderRecovery } from '../../lib/order-recovery'
 import type { CartLine } from '../../types/domain'
 import { CheckoutPage } from './CheckoutPage'
 
 const PAYMENT = '10000000-0000-4000-8000-000000000001'
-const mocks = vi.hoisted(() => ({ invoke: vi.fn(), activate: vi.fn(), reconcile: vi.fn(), open: true, available: true }))
+const mocks = vi.hoisted(() => ({ invoke: vi.fn(), activate: vi.fn(), reconcile: vi.fn(), clear: vi.fn(), open: true, available: true }))
 vi.mock('../../lib/supabase/client', () => ({ supabase: { functions: { invoke: mocks.invoke } } }))
 vi.mock('../../lib/env', () => ({ env: { isTurnstileConfigured: false } }))
 const line: CartLine = { key: 'one', productId: '10000000-0000-4000-8000-000000000002', productName: 'Uno', productImagePath: null, quantity: 2, notes: '', unitPriceCents: 1000, quantityPrices: [], selectedOptions: [] }
 const payment = { id: PAYMENT, name: 'Efectivo', description: '', adjustmentType: 'none', adjustmentBps: 0, adjustmentScope: 'subtotal', sortOrder: 0 }
-vi.mock('../cart/CartProvider', () => ({ useCart: () => ({ restaurantSlug: 'mozzi', lines: [line], subtotalCents: 2000, itemCount: 2, activateRestaurant: mocks.activate, reconcileProducts: mocks.reconcile }) }))
+vi.mock('../cart/CartProvider', () => ({ useCart: () => {
+  const empty = mocks.clear.mock.calls.length > 0
+  return {
+    restaurantSlug: 'mozzi', lines: empty ? [] : [line], subtotalCents: empty ? 0 : 2000, itemCount: empty ? 0 : 2,
+    activateRestaurant: mocks.activate, reconcileProducts: mocks.reconcile, clear: mocks.clear,
+  }
+} }))
 vi.mock('../public-menu/usePublicMenu', () => ({ usePublicMenu: () => ({ isLoading: false, data: {
   restaurant: { id: '10000000-0000-4000-8000-000000000003', slug: 'mozzi', name: 'Mozzi', address: 'Calle Uno', pickupEnabled: true, deliveryEnabled: false, isOpen: mocks.open, minimumOrderCents: 0, whatsappPhone: '+5493492123456', currencyCode: 'ARS', locale: 'es-AR' },
   categories: [{ products: [{ id: line.productId, available: mocks.available, optionGroups: [] }] }], paymentMethods: [payment], deliveryZones: [],
@@ -30,8 +37,51 @@ async function fill(name = values.customerName) {
 }
 
 describe('checkout recovery after an ambiguous response', () => {
-  beforeEach(() => { vi.clearAllMocks(); sessionStorage.clear(); mocks.open = true; mocks.available = true })
+  beforeEach(() => { vi.clearAllMocks(); sessionStorage.clear(); localStorage.clear(); mocks.open = true; mocks.available = true })
   afterEach(() => { cleanup(); vi.restoreAllMocks() })
+
+  it.each([
+    { outcome: 'loaded', writable: true },
+    { outcome: 'failed', writable: true },
+    { outcome: 'failed', writable: false },
+  ])('locks checkout through confirmation navigation ($outcome, writable storage: $writable)', async ({ outcome, writable }) => {
+    if (!writable) {
+      const setItem = Storage.prototype.setItem
+      vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key, value) {
+        if (this === localStorage) throw new DOMException('Full', 'QuotaExceededError')
+        setItem.call(this, key, value)
+      })
+    }
+    let release!: () => void
+    const pendingChunk = new Promise<void>((resolve) => { release = resolve })
+    const router = createMemoryRouter([
+      { path: '/r/:restaurantSlug/checkout', element: <CheckoutPage /> },
+      {
+        path: '/r/:restaurantSlug/pedido-generado',
+        errorElement: <p>Confirmación no disponible</p>,
+        lazy: async () => {
+          await pendingChunk
+          if (outcome === 'failed') throw new Error('Confirmation chunk unavailable')
+          return { Component: Confirmation }
+        },
+      },
+    ], { initialEntries: ['/r/mozzi/checkout'] })
+    const data = { ...generated, recoveryToken: 'r'.repeat(43), recoveryExpiresAt: new Date(Date.now() + 1_800_000).toISOString() }
+    mocks.invoke.mockResolvedValueOnce({ data, error: null })
+    render(<RouterProvider router={router} />)
+    await fill()
+    const submit = screen.getByRole('button', { name: 'Generar pedido' })
+    await userEvent.click(submit)
+    await waitFor(() => expect(router.state.navigation.location?.pathname).toBe('/r/mozzi/pedido-generado'))
+    expect(submit).toBeDisabled()
+    expect(submit.closest('aside')).toHaveTextContent(/Subtotal\$\s*20,00/)
+    expect(readOrderRecovery('mozzi')?.actionId).toBe(writable ? generated.order.actionId : undefined)
+    expect(mocks.clear).toHaveBeenCalledTimes(writable ? 1 : 0)
+    fireEvent.submit(submit.closest('form')!)
+    release()
+    await screen.findByText(outcome === 'failed' ? 'Confirmación no disponible' : 'Pedido recuperado')
+    expect(mocks.invoke).toHaveBeenCalledTimes(1)
+  })
 
   it('freezes the original business request and reuses its key on retry, including after closing time', async () => {
     mocks.invoke.mockRejectedValueOnce(new Error('network lost')).mockResolvedValueOnce({ data: generated, error: null })
@@ -94,6 +144,7 @@ describe('checkout recovery after an ambiguous response', () => {
     const key = mocks.invoke.mock.calls[0]![1].body.idempotencyKey
     await userEvent.click(screen.getByRole('button', { name: 'Generar pedido' }))
     await screen.findByText(/No pudimos confirmar la respuesta/)
+    expect(mocks.clear).not.toHaveBeenCalled()
     await userEvent.click(screen.getByRole('button', { name: 'Recuperar mismo pedido' }))
     await screen.findByText(/El comercio pausó temporalmente/)
     expect(screen.getByLabelText('Nombre y apellido')).toBeDisabled()

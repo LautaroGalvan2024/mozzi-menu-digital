@@ -94,7 +94,10 @@ function OrderConfirmation({ slug, channel }: { slug: string; channel: CommerceC
   useEffect(() => {
     if (!generated) return
     // Recovery may happen after the customer started another cart; preserve it.
-    if (initial.success && !cartCleared.current) { cartCleared.current = true; cart.clear() }
+    if (initial.success && !cartCleared.current) {
+      cartCleared.current = true
+      if (cart.itemCount > 0) cart.clear()
+    }
     if (location.state !== null) void navigate(location.pathname, { replace: true, state: null })
   }, [cart, generated, initial.success, location.pathname, location.state, navigate])
 
