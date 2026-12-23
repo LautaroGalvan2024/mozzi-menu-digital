@@ -4,10 +4,10 @@
 .store-confirmation,
 .store-payment {
   --store-ink: color-mix(in srgb, var(--commerce-primary) 22%, #141b2b);
-  --store-tint: color-mix(in srgb, var(--commerce-secondary) 20%, #fff);
+  --store-tint: color-mix(in srgb, var(--commerce-secondary) 16%, #fff);
   --store-paper: color-mix(in srgb, var(--commerce-secondary) 6%, #f9fafc);
   --store-border: color-mix(in srgb, var(--commerce-primary) 8%, #e6ebef);
-  --store-muted: color-mix(in srgb, var(--commerce-primary) 10%, #51606c);
+  --store-muted: color-mix(in srgb, var(--commerce-action) 10%, #495864);
   --store-shadow: 0 1px 2px rgb(14 24 42 / .04), 0 8px 24px -12px color-mix(in srgb, var(--store-ink) 15%, transparent);
   --store-radius: 1.1rem;
   --store-control-radius: .73rem;
@@ -71,6 +71,12 @@
   min-height: 3.05rem;
   box-shadow: var(--store-shadow);
 }
+:is(.public-store, .store-purchase) .product-dialog-actions .button-primary > span {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+  line-height: 1.25;
+}
 :is(.public-store, .store-purchase) .product-dialog :is(select, textarea) {
   border-radius: var(--store-control-radius);
   border-color: var(--store-border);
@@ -94,5 +100,14 @@
     background: white;
     color: var(--store-dark-ink);
   }
-  .store-purchase .product-dialog { color-scheme: light; color: var(--store-dark-ink); --store-muted: #51606c; }
+  /* The shared product editor keeps its white surfaces inside the dark cart. */
+  .store-purchase .product-dialog {
+    color-scheme: light;
+    --store-ink: var(--store-dark-ink);
+    --store-muted: #495864;
+    --store-field: white;
+    --store-cta-text: white;
+    --store-text-accent: var(--commerce-action);
+    color: var(--store-ink);
+  }
 }

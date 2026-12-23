@@ -91,7 +91,7 @@
 /* Checkout form and fulfillment options */
 .store-purchase .form-card,
 .store-cart-line,
-.store-purchase-shell > .mt-8 > div:only-child {
+.store-cart-page .feedback-empty {
   background: var(--store-panel);
   border-radius: var(--store-radius);
   border: 1px solid var(--store-border);
@@ -362,7 +362,11 @@
     border-top-color: var(--commerce-highlight);
   }
   .store-cart-line .text-emerald-800 { color: #94e7ce; }
+  .store-cart-page .feedback-empty h2 { color: var(--store-ink); }
+  .store-cart-page .feedback-empty p,
   .store-cart-line .text-stone-500 { color: var(--store-night-muted); }
+  .store-checkout-page .field > small { color: #ffb8c5; }
+  .store-checkout-product .text-amber-800 { color: #ffde99; }
   .store-cart-summary { border: 1px solid var(--store-night-border); box-shadow: 0 9px 28px #100e203d; }
 
   .store-purchase .bg-amber-50,

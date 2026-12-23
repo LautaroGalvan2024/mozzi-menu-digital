@@ -1,6 +1,6 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
 import { routePublicCatalog } from './public-catalog-fixture'
-import { expectMerchantTheme, expectSolidButtonContrast } from './commerce-theme'
+import { expectMerchantTheme, expectSolidButtonContrast, expectTextContrast } from './commerce-theme'
 
 const restaurantId = '11000000-0000-4000-8000-000000000001'
 const categoryId = '12000000-0000-4000-8000-000000000001'
@@ -104,6 +104,43 @@ for (const target of ['?ver=productos', '#store-products']) {
     await page.goto(`/t/casa-movil${target}`)
     await expect(page.getByText('Preparando la tienda…', { exact: true })).toBeVisible()
     metadata.resolve()
+    await expectCatalogInView(page)
+  })
+}
+
+for (const width of [390, 1440]) {
+  test(`late offers keep the requested grid and keyboard focus stable at ${width}px`, async ({ page }) => {
+    const source = structuredClone(catalog)
+    const products = source.categories[0]!.products as Array<Record<string, unknown>>
+    for (let n = 0; n < 24; n++) {
+      products.push({
+        ...products[1], id: `14000000-0000-4000-8000-${String(n + 100).padStart(12, '0')}`,
+        family: null, name: `Funda ${n}`, available: true, promotionalPriceCents: 1000000,
+      })
+    }
+    await routePublicCatalog(page, source, 'casa-movil', 'store')
+    const offers = Promise.withResolvers<void>()
+    await page.route('**/rest/v1/rpc/get_public_store_catalog_page', async route => {
+      if (route.request().postDataJSON().p_section === 'offers') await offers.promise
+      await route.fallback()
+    })
+    await page.setViewportSize({ width, height: 800 })
+    await page.goto('/t/casa-movil?ver=productos')
+    const grid = page.locator('#store-products')
+    const link = grid.getByRole('link').first()
+    const top = () => grid.evaluate(el => el.getBoundingClientRect().top)
+    let initial: number
+    try {
+      await expect(grid).toBeFocused()
+      await expectCatalogInView(page)
+      await link.focus()
+      initial = await top()
+    } finally {
+      offers.resolve()
+    }
+    await expect(page.getByRole('region', { name: 'Ofertas para aprovechar' })).toBeAttached()
+    await expect(link).toBeFocused()
+    expect(Math.abs(await top() - initial)).toBeLessThan(2)
     await expectCatalogInView(page)
   })
 }
@@ -578,5 +615,21 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await cart.click()
     await expectMerchantTheme(page.locator('.store-cart-page'), restaurant)
     await expect(page.getByRole('link', { name: 'Continuar' })).toBeEnabled()
+
+    await page.getByRole('button', { name: 'Editar Cargador' }).click()
+    const editor = page.getByRole('dialog')
+    await expectTextContrast(editor.getByText('Observaciones para este producto'))
+    const save = editor.getByRole('button', { name: /Guardar cambios.*12\.500,00/ })
+    await expectSolidButtonContrast(save)
+    const label = save.locator('span')
+    expect(await label.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
+    await save.click()
+
+    await page.getByRole('link', { name: 'Continuar' }).click()
+    await expectMerchantTheme(page.locator('.store-checkout-page'), restaurant)
+    await expectTextContrast(page.getByText('Coordiná el pago con el comercio'))
+    await page.getByRole('button', { name: 'Generar pedido' }).click()
+    await expectTextContrast(page.getByText(/Ingresá un nombre/))
+    await expectTextContrast(page.getByText(/Ingresá el teléfono/))
   })
 }

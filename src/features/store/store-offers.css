@@ -26,13 +26,13 @@
 .store-shelf[aria-labelledby="store-offers-title"] .store-section-heading button {
   color: #fff;
   border: 1px solid #ffffff54;
-  background: #ffffff12;
+  background: color-mix(in srgb, var(--store-stage) 36%, transparent);
   border-radius: 1.5rem;
   padding-inline: .95rem;
   font-size: .82rem;
 }
 .store-shelf[aria-labelledby="store-offers-title"] .store-section-heading button:hover {
-  background: #ffffff2b;
+  background: color-mix(in srgb, var(--store-stage) 60%, transparent);
 }
 .store-shelf[aria-labelledby="store-offers-title"] .store-section-heading button:focus-visible {
   outline-color: #fff;

@@ -1,5 +1,5 @@
 import { ArrowLeft, ArrowRight, Clock3, LoaderCircle, Minus, Package, Plus, Search, ShoppingBag, Store, Truck, X } from 'lucide-react'
-import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { Link, useLocation, useNavigationType, useParams, useSearchParams } from 'react-router'
 import { useQuery } from '@tanstack/react-query'
 import { ErrorPanel, LoadingScreen } from '../../components/Feedback'
@@ -105,6 +105,7 @@ export function PublicStorePage() {
   })
   const productsRef = useRef<HTMLElement>(null)
   const scrolledLocation = useRef<string | null>(null)
+  const pendingShelfAnchor = useRef<{ key: string; top: number } | null>(null)
   const searchEdited = useRef(false)
   const pendingSearchNavigation = useRef<string | null>(null)
   const debouncedSearch = useDebouncedValue(search, 300)
@@ -177,8 +178,19 @@ export function PublicStorePage() {
     const groups = [...catalog.groups, ...offers.groups, ...featured.groups]
     if (catalog.meta.data && cart.restaurantSlug === restaurantSlug && cart.channel === 'store') reconcileProducts(groups.flatMap(group => group.variants), new Date(storeNowMs))
   }, [catalog.groups, catalog.meta.data, cart.restaurantSlug, cart.channel, featured.groups, offers.groups, restaurantSlug, reconcileProducts, storeNowMs])
-  useEffect(() => {
+  useLayoutEffect(() => {
+    // Keep the requested grid in place as late shelves arrive above it.
+    // Adjust only the newly inserted height, preserving user focus and scroll.
+    const anchor = pendingShelfAnchor.current
+    if (anchor && anchor.key === location.key && productsRef.current) {
+      const top = productsRef.current.getBoundingClientRect().top + window.scrollY
+      const delta = top - anchor.top
+      if (delta && (window.scrollY > 0 || document.activeElement === productsRef.current)) window.scrollBy({ top: delta, behavior: 'instant' })
+      pendingShelfAnchor.current = shelvesReady ? null : { key: location.key, top }
+      return
+    }
     if (scrolledLocation.current === location.key) return
+    pendingShelfAnchor.current = null
     if (productId) {
       scrolledLocation.current = location.key
       requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: 'instant' }))
@@ -194,14 +206,17 @@ export function PublicStorePage() {
     const target = typeof state?.restoreScrollY === 'number' ? state.restoreScrollY : stored
     const returning = state?.restoreCatalogScroll || (navigationType === 'POP' && location.key !== 'default')
     if (productsRequested && !(returning && target !== null && Number.isFinite(target))) {
-      if (!shelvesReady || !productsRef.current) return
+      if (!productsRef.current) return
       productsRef.current.focus({ preventScroll: true })
       productsRef.current.scrollIntoView({ block: 'start', behavior: 'instant' })
+      if (!shelvesReady) {
+        pendingShelfAnchor.current = { key: location.key, top: productsRef.current.getBoundingClientRect().top + window.scrollY }
+      }
     } else if (target !== null && Number.isFinite(target)) {
       window.scrollTo({ top: target, behavior: 'instant' })
     }
     scrolledLocation.current = location.key
-  }, [catalogReady, location.key, location.pathname, location.search, location.state, navigationType, productId, productsRequested, restaurantSlug, shelvesReady])
+  }, [catalogReady, location.key, location.pathname, location.search, location.state, navigationType, productId, productsRequested, restaurantSlug, shelvesReady, offers.groups.length, featured.groups.length])
 
   if (categoryIsInvalid || catalog.isLoading || (productId && groupQuery.isLoading)) return <LoadingScreen label="Preparando la tienda…" />
   if (!catalog.meta.data) return <main className="page-shell py-16"><ErrorPanel title="Tienda no disponible">No encontramos una tienda publicada con esta dirección.<button className="button-secondary mt-4" onClick={() => void catalog.meta.refetch()}>Reintentar</button></ErrorPanel></main>

@@ -69,7 +69,7 @@
   .store-confirmation > section h1 { color: white; }
   .store-confirmation .text-emerald-600 { color: #94e7ce; }
   .store-confirmation :is(.text-stone-600, .text-stone-500) { color: var(--store-night-muted); }
-  .store-confirmation details,
+  .store-confirmation > section > .bg-stone-50,
   .store-confirmation .button-secondary {
     background: var(--store-night-soft);
     color: var(--store-night-muted);

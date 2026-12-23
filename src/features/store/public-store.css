@@ -106,7 +106,7 @@
   isolation: isolate;
   overflow: visible;
   border: 0;
-  --store-depth: color-mix(in srgb, var(--commerce-primary) 35%, #10172e);
+  --store-depth: color-mix(in srgb, var(--commerce-action) 35%, #10172e);
   position: relative;
   gap: 0;
   border-radius: 1.4rem;
