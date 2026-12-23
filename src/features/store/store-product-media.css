@@ -1,6 +1,53 @@
-/* An absolute frame gives replaced images a definite width AND height. A
-   percentage-height image in an intrinsic grid row can otherwise grow beyond
-   its square and be clipped, even with object-fit: contain. */
+.store-detail-image-button:focus-visible { outline-offset: -4px; }
+.store-detail-image-button > span {
+  position: absolute;
+  right: .65rem;
+  bottom: .65rem;
+  display: inline-flex;
+  align-items: center;
+  gap: .3rem;
+  border: 1px solid var(--store-border);
+  background: rgb(255 255 255 / .95);
+  font-weight: 700;
+  box-shadow: 0 3px 12px rgb(15 23 42 / .1);
+  border-radius: 1.4rem;
+  color: var(--commerce-action);
+  font-size: .8rem;
+  padding: .52rem .78rem;
+}
+.store-detail-image-button > span svg { width: .8rem; height: .8rem; }
+.store-image-dialog {
+  width: min(95vw, 60rem);
+  max-width: none;
+  max-height: 94dvh;
+  margin: auto;
+  padding: 2.75rem .75rem .75rem;
+  box-shadow: 0 24px 80px rgb(15 23 42 / .28);
+  background: var(--store-paper);
+  border: 1px solid white;
+  border-radius: 1.45rem;
+}
+.store-image-dialog > button {
+  position: absolute;
+  top: .55rem;
+  right: .55rem;
+  display: grid;
+  width: 2.75rem;
+  height: 2.75rem;
+  place-items: center;
+  border-radius: 999px;
+  background: var(--commerce-action);
+  color: #fff;
+}
+.store-image-dialog > button svg { width: 1rem; height: 1rem; }
+.store-image-dialog > img {
+  width: 100%;
+  max-height: calc(94dvh - 3.5rem);
+  object-fit: scale-down;
+  mix-blend-mode: multiply;
+}
+
+/* The absolutely positioned frame gives tall and wide images a definite box before decoding. */
 .store-product-media {
   position: absolute;
   inset: 5%;
@@ -8,8 +55,8 @@
   min-width: 0;
   min-height: 0;
   pointer-events: none;
+  mix-blend-mode: multiply;
 }
-
 .store-product-media > img {
   display: block;
   width: 100%;
@@ -19,19 +66,15 @@
   object-fit: scale-down;
   object-position: center;
 }
-
 .store-detail-image-button.store-product-media-trigger {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   padding: 0;
-  background: #fff;
   cursor: zoom-in;
+  background: transparent;
 }
-
-.store-product-media-trigger .store-product-media { inset: 5%; }
-
 .store-image-placeholder.store-product-media-fallback {
   position: absolute;
   inset: 0;
@@ -40,9 +83,15 @@
   align-items: center;
   justify-content: center;
   gap: .65rem;
-  background: #f8fafb;
-  color: #94a3b8;
+  background: linear-gradient(145deg, var(--store-paper), var(--store-tint));
+  color: var(--store-muted);
 }
+.store-product-media-fallback span { font-size: .83rem; font-weight: 580; }
+.store-product-media-fallback svg { color: var(--commerce-action); width: 2.2rem; height: 2.2rem; stroke-width: 1.5; }
 
-.store-product-media-fallback > span { font-size: .72rem; font-weight: 500; }
-.store-image-dialog[open] > img { object-fit: scale-down; }
+@media (prefers-color-scheme: dark) {
+  .store-product-media { mix-blend-mode: normal; }
+  .store-product-media img { border-radius: .62rem; }
+  .store-image-placeholder.store-product-media-fallback { background: linear-gradient(145deg, white, var(--store-tint)); }
+  .store-image-dialog { background: white; }
+}

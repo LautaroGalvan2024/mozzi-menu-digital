@@ -1,0 +1,43 @@
+.auth-access-error {
+  min-height: 100dvh;
+  background: var(--mozzi-glow);
+  padding: 4rem 1rem;
+}
+
+@media (min-width: 640px) {
+  .auth-access-error {
+    padding-inline: 1.5rem;
+  }
+}
+
+.auth-access-error > .feedback-panel {
+  max-width: 592px;
+  margin-inline: auto;
+  background: #fff;
+  border: 1px solid #dedfe6;
+  border-top: 4px solid #fb783b;
+  color: #22202b;
+  padding: clamp(18px, 4vw, 32px);
+  box-shadow: 0 24px 56px #100b192e;
+}
+
+.auth-access-error h2 {
+  font-weight: 750;
+  font-size: 1.18rem;
+  line-height: 1.25;
+  margin-bottom: 8px;
+}
+
+.auth-access-error svg {
+  color: #b43611;
+}
+
+.auth-access-error .button-secondary {
+  margin-top: 6px;
+  background: #ac320b;
+  color: #fff;
+  min-height: 44px;
+  border: 0;
+  border-radius: 10px;
+  padding-inline: 20px;
+}

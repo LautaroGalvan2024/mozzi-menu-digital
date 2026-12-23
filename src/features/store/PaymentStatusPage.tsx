@@ -8,6 +8,7 @@ import { formatMoney } from '../../lib/money'
 import { supabase } from '../../lib/supabase/client'
 import { paymentSessionSchema, paymentStatusSchema, readPaymentRecovery, savePaymentRecovery, type PaymentStatus } from './payment-recovery'
 import { formatDeliveryDate } from '../delivery/delivery-schedule'
+import './store-theme.css'
 import './store-purchase.css'
 
 type PaymentPresentation = {

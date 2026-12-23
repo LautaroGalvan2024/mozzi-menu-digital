@@ -1,4 +1,5 @@
 /* Presentation shared by the merchant catalog, campaign editor and seller directory. */
+
 .admin-app .catalog-editor {
   display: grid;
   gap: 14px;
@@ -20,6 +21,14 @@
   display: grid;
   gap: 14px;
   align-items: start;
+}
+
+@media (max-width: 430px) {
+  .admin-app .field > .catalog-quantity-mode {
+    font-size: clamp(13px, 3.58vw, 15px);
+    padding-inline: 9px;
+    letter-spacing: -.018em;
+  }
 }
 
 .admin-app .catalog-editor-photo {
@@ -90,7 +99,7 @@
   gap: 5px;
   align-items: center;
   padding: 4px 8px;
-  border-radius: 6px;
+  border-radius: 7px;
   background: var(--admin-soft, #eef1f4);
   color: var(--admin-muted, #4c5663);
   font-size: .75rem;
@@ -100,13 +109,13 @@
 }
 
 .catalog-state-badge[data-tone='success'] {
-  background: #e8f5ee;
-  color: #235c41;
+  background: #e1f6ec;
+  color: #086143;
 }
 
 .catalog-state-badge[data-tone='warning'] {
-  background: #fff2d9;
-  color: #6d4714;
+  background: #fff0d8;
+  color: #803806;
 }
 
 .catalog-icon-choice {
@@ -183,7 +192,21 @@
   align-items: center;
   gap: 8px 12px;
   padding: 12px 16px;
-  border-bottom: 1px solid var(--admin-border);
+  border-bottom: 1px solid #e7e9ef;
+}
+
+.catalog-product-line:hover {
+  background: #fff9f4;
+}
+
+.catalog-product-line h2 {
+  font-weight: 690;
+  letter-spacing: -.02em;
+}
+
+.catalog-product-line img {
+  border-radius: 11px;
+  box-shadow: 0 2px 4px #17233c0f;
 }
 
 .catalog-product-line:last-child {
@@ -209,6 +232,18 @@
   min-width: 0;
   overflow-wrap: anywhere;
   text-align: right;
+}
+
+.catalog-product-price > p:first-child {
+  font-size: 15px;
+  font-weight: 730;
+  letter-spacing: -.025em;
+}
+
+@media (max-width: 768px) {
+  .catalog-product-price > p:first-child {
+    font-size: 14px;
+  }
 }
 
 .catalog-product-control {
@@ -263,14 +298,10 @@
   }
 }
 
-
 .catalog-product-heading {
   display: none;
   border-bottom: 1px solid var(--admin-border);
   padding: 10px 16px;
-  color: var(--admin-muted);
-  font-size: .75rem;
-  font-weight: 650;
 }
 
 .catalog-product-heading > div {
@@ -396,7 +427,6 @@
   }
 }
 
-
 .catalog-import {
   min-width: 0;
 }
@@ -472,6 +502,10 @@
   color: var(--admin-accent-strong);
 }
 
+.catalog-upload small {
+  color: #535c6a;
+}
+
 .admin-app .catalog-upload strong,
 .admin-app .catalog-upload small {
   min-width: 0;
@@ -507,6 +541,11 @@
   max-width: 100%;
   border: 1px solid var(--admin-border);
   border-radius: 8px;
+}
+
+.catalog-source-summary {
+  min-height: 32px;
+  line-height: 32px;
 }
 
 .catalog-import-preview {
@@ -545,7 +584,9 @@
 }
 
 @keyframes catalog-progress-spin {
-  to { transform: rotate(1turn); }
+  to {
+    transform: rotate(1turn);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -611,7 +652,6 @@
   }
 }
 
-
 .catalog-category-order {
   display: grid;
   grid-template-columns: minmax(0, 7rem) minmax(0, 1fr);
@@ -619,7 +659,7 @@
   align-items: end;
 }
 
-.catalog-category-order .check-field {
+.admin-app :is(.catalog-category-order, .product-filter-options) .check-field {
   min-height: 44px;
 }
 
@@ -653,7 +693,8 @@
   grid-column: 1 / -1;
 }
 
-.product-filters .field, .product-filters select {
+.product-filters .field,
+.product-filters select {
   min-width: 0;
   width: 100%;
 }
@@ -663,13 +704,8 @@
   min-height: 44px;
 }
 
-.product-filters [aria-expanded=true] {
-  background: #fff7ed;
-  border-color: #fb923c;
-  color: #9a3412;
-}
-
-.product-filter-options:not([hidden]), .product-filter-summary {
+.product-filter-options:not([hidden]),
+.product-filter-summary {
   display: flex;
   flex-wrap: wrap;
   gap: 4px 12px;
@@ -684,11 +720,11 @@
 }
 
 .product-filter-options .check-field {
-  min-height: 44px;
   cursor: pointer;
 }
 
-.product-filter-tag, .product-filter-clear {
+.product-filter-tag,
+.product-filter-clear {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -699,24 +735,51 @@
 }
 
 .product-filter-tag {
-  border-radius: 8px;
+  border-radius: 9px;
   padding-inline: 10px;
-  color: #374151;
-  background: #f2f4f7;
+  color: #872800;
+  background: #ffe6d8;
   overflow-wrap: anywhere;
 }
 
-.product-filter-tag:hover { background: #e5e7eb; }
-.product-filter-tag svg { flex-shrink: 0; }
-.product-filter-clear { color: #9a3412; text-decoration: underline; text-underline-offset: 3px; }
+.product-filter-tag:hover {
+  background: #ffdfc8;
+}
+
+.product-filter-tag svg {
+  flex-shrink: 0;
+}
+
+.product-filter-clear {
+  color: #9a3412;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 
 @media (max-width: 42rem) {
   .catalog-command-bar .catalog-command-actions {
+    position: relative;
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .catalog-command-bar .catalog-command-actions > .button-primary { grid-column: 1 / -1; }
-  .catalog-command-bar .catalog-command-actions > .button-secondary { min-width: 0; white-space: normal; }
+
+  /* Anchor to both columns. Without the store-only offer action, the trigger is on the left. */
+  .catalog-command-actions .catalog-command-menu {
+    position: static;
+  }
+
+  .catalog-command-actions .catalog-command-menu-popover {
+    max-width: 100%;
+  }
+
+  .catalog-command-bar .catalog-command-actions > .button-primary {
+    grid-column: 1 / -1;
+  }
+
+  .catalog-command-bar .catalog-command-actions > .button-secondary {
+    min-width: 0;
+    white-space: normal;
+  }
 }
 
 @media (min-width: 42rem) {
@@ -724,9 +787,19 @@
     grid-template-columns: minmax(0, 1fr) minmax(10rem, 14rem) auto;
     gap: 10px 12px;
   }
-  .product-filters .catalog-command-search { grid-column: auto; }
-  .product-filter-options .field { width: min(40%, 18rem); }
-  .product-filter-options:not([hidden]) { gap: 8px 20px; padding-bottom: 10px; }
+
+  .product-filters .catalog-command-search {
+    grid-column: auto;
+  }
+
+  .product-filter-options .field {
+    width: min(40%, 18rem);
+  }
+
+  .product-filter-options:not([hidden]) {
+    gap: 8px 20px;
+    padding-bottom: 10px;
+  }
 }
 
 .catalog-product-details .catalog-state-badge {
@@ -748,7 +821,8 @@
   width: min(38rem, calc(100% - 24px));
 }
 
-.shelf-sign-content, .shelf-sign-picker {
+.shelf-sign-content,
+.shelf-sign-picker {
   display: grid;
   min-width: 0;
   gap: .8rem;
@@ -779,7 +853,8 @@
   overscroll-behavior: contain;
 }
 
-.shelf-sign-workspace, .shelf-sign-output {
+.shelf-sign-workspace,
+.shelf-sign-output {
   display: grid;
   gap: .8rem;
   min-width: 0;

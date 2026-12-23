@@ -1,0 +1,139 @@
+.admin-central-header {
+  background: radial-gradient(ellipse 30% 140% at 65% 160%, #72351c, transparent), var(--mozzi-night);
+  color: #ffe1c6;
+}
+
+.admin-central-header-inner {
+  display: flex;
+  max-width: 1280px;
+  margin: 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 20px 24px;
+}
+
+.admin-central-brand {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+}
+
+.admin-central-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border-left: 1px solid var(--admin-border);
+  padding-left: 20px;
+  color: inherit;
+  font-size: 11px;
+}
+
+.admin-central-label > svg {
+  width: 14px;
+  height: 14px;
+}
+
+.admin-central-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.admin-central-header .admin-central-actions .button-quiet {
+  color: inherit;
+}
+
+.admin-central-header .button-quiet:hover {
+  background: #333441;
+}
+
+.admin-central-navigation {
+  border-bottom: 1px solid var(--admin-border);
+  background: #fff;
+}
+
+.admin-central-navigation > div {
+  display: flex;
+  max-width: 1280px;
+  margin: 0 auto;
+  gap: 5px;
+  overflow-x: auto;
+  padding: 8px 24px;
+  scrollbar-width: thin;
+}
+
+.admin-central-navigation .admin-nav-link {
+  flex-shrink: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 8px 8px 5px 5px;
+  font-weight: 550;
+  font-size: 13px;
+  gap: 9px;
+  min-height: 40px;
+}
+
+.admin-central-navigation .admin-nav-link:hover {
+  background: var(--admin-canvas);
+  color: var(--admin-ink);
+}
+
+.admin-central-navigation .admin-nav-link.is-active {
+  border-radius: 9px;
+  color: #792203;
+  background: #ffdfc8;
+  font-weight: 700;
+}
+
+.admin-central .admin-content {
+  max-width: 1280px;
+  padding: 36px 24px 64px;
+}
+
+@media (max-width: 768px) {
+  .admin-central-navigation .admin-nav-link {
+    min-height: 44px;
+  }
+
+  .admin-central .admin-content {
+    padding-top: 16px;
+  }
+}
+
+@media (max-width: 639px) {
+  .admin-central-header-inner {
+    padding: 20px;
+    gap: 18px;
+  }
+
+  .admin-central-brand {
+    width: 100%;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .admin-central-brand .mozzi-logo {
+    width: 156px;
+  }
+
+  .admin-central-label {
+    gap: 6px;
+    padding-left: 12px;
+    font-size: 10px;
+  }
+
+  .admin-central-actions {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .admin-central-navigation > div {
+    padding-right: 20px;
+    padding-left: 20px;
+  }
+
+  .admin-central .admin-content {
+    padding: 16px 20px 48px;
+  }
+}

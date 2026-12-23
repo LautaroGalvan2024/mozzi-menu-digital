@@ -42,7 +42,7 @@ export function LoginPage() {
   }
   if (auth.user && auth.accessError) {
     return (
-      <main className="page-shell py-16">
+      <main className="auth-access-error">
         <ErrorPanel
           action={
             <button

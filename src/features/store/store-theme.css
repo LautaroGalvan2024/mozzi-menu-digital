@@ -1,0 +1,113 @@
+/* Shared by the storefront and direct purchase links. Keep merchant properties scoped to the current commerce page. */
+.public-store,
+.store-purchase,
+.store-confirmation,
+.store-payment {
+  --store-ink: color-mix(in srgb, var(--commerce-primary) 22%, #141b2b);
+  --store-tint: color-mix(in srgb, var(--commerce-secondary) 16%, #fff);
+  --store-paper: color-mix(in srgb, var(--commerce-secondary) 6%, #f9fafc);
+  --store-border: color-mix(in srgb, var(--commerce-primary) 8%, #e6ebef);
+  --store-muted: color-mix(in srgb, var(--commerce-action) 10%, #495864);
+  --store-shadow: 0 1px 2px rgb(14 24 42 / .04), 0 8px 24px -12px color-mix(in srgb, var(--store-ink) 15%, transparent);
+  --store-radius: 1.1rem;
+  --store-control-radius: .73rem;
+  color: var(--store-ink);
+  background: var(--store-paper);
+  font-family: Inter, system-ui, sans-serif;
+  text-rendering: optimizeLegibility;
+}
+.store-primary-action,
+:is(.store-purchase, .store-confirmation, .store-payment) .button-primary {
+  background: var(--store-cta, var(--commerce-action));
+  color: var(--store-cta-text, white);
+  border: 1px solid transparent;
+  border-radius: var(--store-control-radius);
+  font-weight: 700;
+  letter-spacing: -.01em;
+  box-shadow: var(--store-shadow);
+}
+
+@media (prefers-color-scheme: dark) {
+  .public-store,
+  .store-purchase,
+  .store-confirmation,
+  .store-payment {
+    --store-paper: color-mix(in srgb, var(--commerce-action) 21%, #10111a);
+    --store-night-card: color-mix(in srgb, var(--commerce-action) 29%, #1c1f29);
+    --store-night-soft: color-mix(in srgb, var(--commerce-action) 35%, #292c39);
+    --store-night-border: color-mix(in srgb, var(--commerce-secondary) 12%, #363844);
+    --store-night-muted: #d0cddd;
+    --store-dark-ink: color-mix(in srgb, var(--commerce-primary) 24%, #141b2b);
+  }
+}
+
+:is(.public-store, .store-purchase) :is(.hours-dialog, .product-dialog, .store-image-dialog)::backdrop {
+  background: color-mix(in srgb, var(--store-ink) 56%, transparent);
+  backdrop-filter: blur(5px);
+}
+:is(.public-store, .store-purchase) :is(.hours-dialog, .product-dialog) header {
+  background: var(--store-tint);
+  border-color: var(--store-border);
+}
+:is(.public-store, .store-purchase) :is(.hours-dialog, .product-dialog) :is(.text-orange-700, h2, h3, .icon-button),
+:is(.public-store, .store-purchase) .product-dialog .quantity-button {
+  color: var(--commerce-action);
+}
+:is(.public-store, .store-purchase) :is(.hours-dialog, .product-dialog) .text-stone-500,
+.public-store .hours-dialog .text-stone-400 {
+  color: var(--store-muted);
+}
+:is(.public-store, .store-purchase) .product-dialog label:has(input:checked) {
+  background: var(--store-tint);
+  border-color: var(--commerce-action);
+}
+.public-store .hours-dialog dl { border-color: var(--store-border); border-radius: var(--store-radius); }
+.public-store .hours-dialog dl > div:nth-child(even) { background: var(--store-paper); }
+.public-store .hours-dialog dd { font-variant-numeric: tabular-nums; color: var(--store-ink); }
+:is(.public-store, .store-purchase) .product-dialog .button-primary {
+  background: var(--commerce-action);
+  border-radius: var(--store-control-radius);
+  font-size: .88rem;
+  min-height: 3.05rem;
+  box-shadow: var(--store-shadow);
+}
+:is(.public-store, .store-purchase) .product-dialog-actions .button-primary > span {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+  line-height: 1.25;
+}
+:is(.public-store, .store-purchase) .product-dialog :is(select, textarea) {
+  border-radius: var(--store-control-radius);
+  border-color: var(--store-border);
+  background: var(--store-paper);
+}
+:is(.public-store, .store-purchase) .product-dialog fieldset label {
+  border-color: var(--store-border);
+  border-radius: var(--store-control-radius);
+}
+:is(.public-store, .store-purchase) .product-dialog .text-xl {
+  color: var(--commerce-action);
+  font-size: 1.45rem;
+  letter-spacing: -.035em;
+}
+:is(.public-store, .store-purchase) .product-dialog h2 { font-weight: 760; letter-spacing: -.043em; }
+:is(.public-store, .store-purchase) .product-dialog input { accent-color: var(--commerce-action); }
+
+@media (prefers-color-scheme: dark) {
+  .public-store .hours-dialog dl > div:nth-child(even) { background: var(--store-tint); }
+  :is(.public-store, .store-purchase) .product-dialog :is(select, textarea) {
+    background: white;
+    color: var(--store-dark-ink);
+  }
+  /* The shared product editor keeps its white surfaces inside the dark cart. */
+  .store-purchase .product-dialog {
+    color-scheme: light;
+    --store-ink: var(--store-dark-ink);
+    --store-muted: #495864;
+    --store-field: white;
+    --store-cta-text: white;
+    --store-text-accent: var(--commerce-action);
+    color: var(--store-ink);
+  }
+}

@@ -4,6 +4,8 @@ import { Outlet } from 'react-router'
 import { AuthProvider } from '../features/auth/AuthProvider'
 import { syncCatalogInvalidations } from '../lib/catalog-cache'
 import { createAppQueryClient } from './query-client'
+import '../components/mozzi-identity.css'
+import '../features/auth/access-error.css'
 
 const authenticatedQueryClient = createAppQueryClient()
 

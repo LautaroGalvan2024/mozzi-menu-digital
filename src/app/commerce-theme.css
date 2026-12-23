@@ -1,0 +1,25 @@
+/* Brand variables are set on the current page, never on :root. The catalog
+   and /r use --brand, while store checkout receives --store-brand. */
+:where(.public-store, .store-purchase, .store-confirmation, .store-payment, .menu-experience) {
+  --commerce-primary: var(--brand, var(--store-brand, #29334a));
+  --commerce-secondary: var(--brand-secondary, var(--store-accent, #dce7f5));
+  --commerce-action: color-mix(in srgb, var(--commerce-primary) 35%, #161824);
+  --commerce-highlight: color-mix(in srgb, var(--commerce-secondary) 18%, white);
+
+  /* Keep white text legible on actions and dark text on highlights without
+     replacing a merchant's already suitable colors. */
+  @supports (color: oklch(from red l c h)) {
+    --commerce-action: oklch(from var(--commerce-primary) min(l, .445) min(c, .21) h);
+    --commerce-highlight: oklch(from var(--commerce-secondary) max(l, .86) min(c, .14) h);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    & *,
+    & *::before,
+    & *::after {
+      animation: none;
+      transition: none;
+      scroll-behavior: auto;
+    }
+  }
+}

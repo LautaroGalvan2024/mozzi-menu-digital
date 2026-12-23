@@ -21,27 +21,31 @@ Revisión heurística de las vistas y sus componentes, seguida de comprobación 
 
 ## Identidad visual
 
-Marca: isotipo M entrelazado y firma «mozzi comercio», a partir de los originales entregados por el usuario. Los PNG de `public/brand/` conservan el dibujo, los colores y la transparencia; sólo se recortaron sus márgenes vacíos. La firma horizontal oscura se usa sobre las superficies claras del panel; la firma blanca, en la portada oscura. El isotipo se reserva para espacios compactos y el favicon cuadrado. No se sustituyen los logos ni los colores propios de cada comercio.
+El componente `src/components/MozziBrand.tsx` conserva el nombre accesible «Mozzi Comercio» y las imágenes originales de `public/brand/`. La variante `surface="dark"` usa la firma clara sobre fondos oscuros, como la barra lateral y el encabezado de plataforma. La portada sigue abriendo Tienda por defecto y permite elegir Menú.
 
-Implementación accesible en `src/components/MozziBrand.tsx`, con estilos importados por el componente para funcionar también al abrir directamente la portada o el acceso. El nombre accesible es «Mozzi Comercio». La portada presenta catálogo, tienda, stock y pedidos para comercios en general; el selector abre Tienda por defecto (`/t/`) y permite elegir Menú (`/r/`).
+La paleta compartida de Mozzi se carga en portada, acceso y administración. Las reglas del panel se limitan a sus clases. Los contenedores de navegación y los controles tienen sus propias hojas de estilo para que la carga de una sección secundaria no determine cómo se ve la anterior.
 
-| Token | Valor | Uso |
+| Variable del panel | Valor | Uso |
 | --- | --- | --- |
-| Tinta | `#24272E` | Títulos y contenido principal |
-| Secundario | `#656B76` | Ayuda, descripciones y metadatos |
-| Fondo | `#F7F8FA` | Área de trabajo |
-| Superficie | `#FFFFFF` | Formularios, listas y navegación |
-| Borde | `#E6E8EC` | Separación discreta |
-| Acento | `#FF6D00` | Color exacto de la nueva marca y acciones principales |
-| Acento fuerte | `#B94700` | Enlaces, texto pequeño y foco accesible sobre superficies claras |
-| Acento suave | `#FFF2E8` | Selección en navegación |
-| Tinta del logo | `#121212` | Firma sobre fondos claros y texto de botones naranjas |
+| `--admin-ink` | `#161A25` | Títulos y contenido principal |
+| `--admin-muted` | `#51596B` | Ayuda, descripciones y metadatos |
+| `--admin-canvas` | `#F5F6FA` | Área de trabajo |
+| `--admin-surface` | `#FFFFFF` | Formularios y listas |
+| `--admin-border` | `#DADDE4` | Divisiones |
+| `--admin-accent` | `#B83706` | Acciones con texto claro |
+| `--admin-accent-strong` | `#932B04` | Enlaces y foco sobre superficies claras |
+| `--admin-accent-soft` | `#FFF0E6` | Fondos de énfasis |
+| `--admin-signal` | `#FF7837` | Detalles de marca y énfasis sobre fondos oscuros |
 
-Los botones con fondo naranja de marca usan texto oscuro: blanco sobre `#FF6D00` no alcanza el contraste de texto normal. El panel mantiene fondos claros; la portada utiliza `#121212` con la firma blanca y acentos naranjas.
+Las superficies principales del panel usan un radio de 16 px en un área de trabajo de hasta 1440 px. El acento oscuro permite usar texto claro en las acciones. En la navegación oscura, la opción activa combina un fondo naranja brillante con tinta oscura.
 
-Tipografía: Inter cuando está disponible, Segoe UI y fuentes de sistema como alternativas, sin descargas externas. Un mismo estilo sans para títulos y contenido. Títulos de página entre 24–29 px, secciones 15 px y controles de escritorio 12–14 px. Inputs móviles de 16 px para evitar zoom de iOS.
+## Identidad por comercio
 
-Espaciado: escala de 4 px; área de trabajo de hasta 1440 px; navegación de 244 px; tarjetas de 10 px de radio y controles de 7 px. Bordes suaves y sombras mínimas. Los colores semánticos se reservan para estados que requieren distinguirse; no decoran todas las métricas.
+`CommerceProviders` carga `src/app/commerce-theme.css` en las rutas públicas. El catálogo y el menú reciben `--brand` y `--brand-secondary`. La compra en tienda recibe `--store-brand` y `--store-accent`. La hoja compartida los traduce a `--commerce-primary` y `--commerce-secondary` en la raíz de la página actual. Las variables derivadas `--commerce-action` y `--commerce-highlight` adaptan la luminosidad al texto del botón. Cada canal aplica sus superficies y su variante oscura según las preferencias del dispositivo.
+
+Una confirmación sin marca en caché y el retorno de pago usan tonos neutros. No se persiste un tema global. El diálogo de producto es compartido. Sus variantes visuales deben permanecer dentro del canal correspondiente.
+
+La vidriera usa desplazamiento horizontal nativo. La animación progresiva se aplica cuando el navegador admite `view(inline)` y el usuario permite movimiento. En los demás casos conserva las mismas tarjetas, controles y precios.
 
 ## Reglas de interacción
 

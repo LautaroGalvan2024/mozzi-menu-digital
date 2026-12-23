@@ -1,0 +1,53 @@
+/* Derived locally so each /r page follows the current merchant, even after navigation. */
+.menu-experience {
+  --menu-action: var(--commerce-action);
+  --menu-on-action: #fff;
+  --menu-deep: color-mix(in srgb, var(--commerce-action) 72%, #091633);
+  --menu-glow: color-mix(in srgb, var(--menu-deep) 84%, var(--commerce-secondary));
+  --menu-tint: color-mix(in srgb, var(--commerce-highlight) 17%, white);
+  --menu-chip: color-mix(in srgb, var(--commerce-highlight) 43%, white);
+  --menu-ink: color-mix(in srgb, var(--commerce-primary) 14%, #151824);
+  --menu-muted: color-mix(in srgb, var(--commerce-primary) 8%, #555c68);
+  --menu-line: color-mix(in srgb, var(--commerce-primary) 9%, #ecf0f4);
+  --menu-paper: color-mix(in srgb, var(--commerce-primary) 2.8%, #fafbfd);
+  --menu-surface: #fff;
+  --menu-inset: #fcfdff;
+  --menu-input-line: color-mix(in srgb, var(--menu-action) 10%, #cbd4db);
+  --menu-hover: var(--menu-deep);
+  --menu-selected: var(--menu-tint);
+  --menu-success: #08603c;
+  --menu-danger: #b91c1c;
+  --menu-shadow:
+    0 3px 4px rgb(15 20 50 / 2.5%),
+    0 12px 26px color-mix(in srgb, var(--menu-deep) 5%, transparent);
+  --menu-action-shadow: 0 5px 14px color-mix(in srgb, var(--menu-action) 16%, transparent);
+  --menu-radius: 18px;
+  --menu-control-radius: 12px;
+
+  background: var(--menu-paper);
+  color: var(--menu-ink);
+  overflow-wrap: anywhere;
+}
+
+/* Bound the dark surface tint even for white or fluorescent merchant colors. */
+@media (prefers-color-scheme: dark) {
+  .menu-experience {
+    --menu-action: var(--commerce-highlight);
+    --menu-on-action: var(--menu-deep);
+    --menu-ink: #fffbff;
+    --menu-muted: #d2cadd;
+    --menu-line: color-mix(in srgb, var(--commerce-action) 27%, #594c69);
+    --menu-paper: color-mix(in srgb, var(--commerce-action) 17%, #100e18);
+    --menu-surface: color-mix(in srgb, var(--commerce-action) 30%, #211e2b);
+    --menu-inset: color-mix(in srgb, var(--commerce-action) 20%, #16131d);
+    --menu-input-line: var(--menu-line);
+    --menu-hover: var(--menu-tint);
+    --menu-selected: color-mix(in srgb, var(--menu-action) 10%, var(--menu-surface));
+    --menu-success: #8cecc7;
+    --menu-danger: #ffb8c5;
+    --menu-shadow: 0 3px 7px #08051425, 0 12px 22px #0000000f;
+    --menu-action-shadow: none;
+
+    color-scheme: dark;
+  }
+}

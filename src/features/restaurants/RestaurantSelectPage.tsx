@@ -8,6 +8,7 @@ import {
 } from '../auth/access-routing'
 import { useAuth } from '../auth/AuthProvider'
 import { useRestaurantScope } from './RestaurantScope'
+import '../auth/auth.css'
 
 export function RestaurantSelectPage() {
   const auth = useAuth()
@@ -25,7 +26,7 @@ export function RestaurantSelectPage() {
   if (scope.choices.length === 1) return <Navigate to="/admin" replace />
   return <main className="admin-app admin-auth">
     <div className="admin-auth-layout">
-      <div className="admin-auth-brand"><MozziBrand /></div>
+      <div className="admin-auth-brand"><MozziBrand surface="dark" /></div>
       <h1 className="mb-4 text-2xl font-bold tracking-tight">Elegí un comercio</h1>
       {scope.choices.length === 0
         ? <EmptyState title="No tenés comercios activos" description="Pedile acceso a un administrador de Mozzi o revisá tu invitación." />

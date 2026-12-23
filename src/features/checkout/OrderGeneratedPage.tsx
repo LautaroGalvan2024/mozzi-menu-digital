@@ -15,6 +15,7 @@ import type { PublicCatalogMeta, PublicMenu } from '../../types/domain'
 import { MenuIdentity } from '../public-menu/MenuIdentity'
 import { formatDeliveryDate } from '../delivery/delivery-schedule'
 import '../public-menu/menu-experience.css'
+import '../store/store-theme.css'
 import '../store/store-purchase.css'
 
 const storeWhatsappStages = {
@@ -93,7 +94,10 @@ function OrderConfirmation({ slug, channel }: { slug: string; channel: CommerceC
   useEffect(() => {
     if (!generated) return
     // Recovery may happen after the customer started another cart; preserve it.
-    if (initial.success && !cartCleared.current) { cartCleared.current = true; cart.clear() }
+    if (initial.success && !cartCleared.current) {
+      cartCleared.current = true
+      if (cart.itemCount > 0) cart.clear()
+    }
     if (location.state !== null) void navigate(location.pathname, { replace: true, state: null })
   }, [cart, generated, initial.success, location.pathname, location.state, navigate])
 

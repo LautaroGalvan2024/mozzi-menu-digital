@@ -1,0 +1,152 @@
+/* Both dialogs are shared with /t. Keep every customization below the menu root. */
+.menu-experience :is(.product-dialog, .hours-dialog)::backdrop {
+  background: rgb(13 17 37 / 52%);
+  backdrop-filter: blur(6px);
+}
+
+.menu-experience :is(.product-dialog, .hours-dialog) > div {
+  background: var(--menu-surface);
+  color: var(--menu-ink);
+  border-radius: 22px 22px 0 0;
+  box-shadow: 0 28px 70px #0510232e;
+}
+
+.menu-experience :is(.product-dialog, .hours-dialog) h2 {
+  font-size: 26px;
+  font-weight: 740;
+  line-height: 1.18;
+  letter-spacing: -.04em;
+}
+
+.menu-experience .product-dialog-photo {
+  width: auto;
+  max-width: calc(100% - 40px);
+  height: 160px;
+  margin: 18px auto 9px;
+  object-fit: contain;
+  border-radius: 15px;
+}
+
+.menu-experience .product-dialog-placeholder {
+  height: 112px;
+  background: var(--menu-paper);
+  color: var(--menu-action);
+}
+
+.menu-experience .product-dialog-placeholder svg {
+  width: 36px;
+  height: 36px;
+  stroke-width: 1.2;
+}
+
+.menu-experience .product-dialog-close {
+  background: var(--commerce-action);
+  color: #fff;
+  box-shadow: var(--menu-action-shadow);
+}
+
+.menu-experience .product-dialog-close:hover {
+  background: var(--menu-deep);
+}
+
+.menu-experience .product-dialog-body {
+  border-top: 1px solid var(--menu-line);
+  padding-block: 20px;
+}
+
+.menu-experience .product-dialog-description {
+  padding-inline-end: 0;
+}
+
+.menu-experience .product-dialog select {
+  letter-spacing: -.024em;
+}
+
+.menu-experience .product-dialog .product-dialog-price {
+  margin-top: 9px;
+  color: var(--menu-action);
+  font-size: 22px;
+  font-weight: 760;
+  letter-spacing: -.035em;
+}
+
+.menu-experience .product-dialog-actions {
+  border-color: var(--menu-line);
+  background: var(--menu-surface);
+  box-shadow: 0 -4px 25px #192a5e0b;
+}
+
+.menu-experience .product-dialog-actions .button-primary > span {
+  overflow: visible;
+  white-space: normal;
+  text-wrap: balance;
+  line-height: 1.25;
+}
+
+.menu-experience .hours-dialog header {
+  background: var(--menu-tint);
+  border-color: var(--menu-line);
+}
+
+.menu-experience .hours-dialog .text-orange-700 {
+  color: var(--menu-action);
+}
+
+.menu-experience .hours-dialog h3 {
+  font-weight: 735;
+  letter-spacing: -.025em;
+}
+
+.menu-experience .hours-dialog dl {
+  overflow: hidden;
+  border-radius: var(--menu-control-radius);
+  border-color: var(--menu-line);
+  background: var(--menu-surface);
+}
+
+.menu-experience .hours-dialog dl > div:nth-child(even) {
+  background: var(--menu-paper);
+}
+
+.menu-experience .hours-dialog dd {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 767px) {
+  .menu-experience .product-dialog-actions .button-primary {
+    padding-inline: 6px;
+    font-size: 13px;
+  }
+}
+
+@media (min-width: 768px) {
+  .menu-experience :is(.product-dialog, .hours-dialog) > div {
+    border-radius: 24px;
+  }
+
+  .menu-experience :is(.product-dialog, .hours-dialog) h2 {
+    font-size: 30px;
+  }
+
+  .menu-experience .product-dialog-photo {
+    height: 202px;
+    margin: 20px auto 12px;
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  .menu-experience .hours-dialog header,
+  .menu-experience .product-dialog-actions > div {
+    background: var(--menu-inset);
+  }
+
+  .menu-experience .hours-dialog dl > div,
+  .menu-experience .product-dialog fieldset label:not(:has(input:checked)) {
+    border-color: var(--menu-line);
+  }
+
+  .menu-experience .hours-dialog li {
+    background: #352c1f;
+    border-color: #745738;
+  }
+}

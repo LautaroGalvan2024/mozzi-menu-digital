@@ -2,6 +2,7 @@ import { MozziBrand } from '../../components/MozziBrand'
 import type { PropsWithChildren, ReactNode } from 'react'
 import { Link } from 'react-router'
 import '../../admin.css'
+import './auth.css'
 
 export function AuthShell({
   title,

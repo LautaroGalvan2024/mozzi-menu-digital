@@ -1,6 +1,7 @@
 import { Check, ChevronRight } from 'lucide-react'
 import { Link } from 'react-router'
 import { commercePath } from '../../lib/commerce-channel'
+import './store-theme.css'
 import './store-purchase.css'
 
 export function StorePurchaseSteps({ slug, current }: { slug: string; current: 1 | 2 }) {

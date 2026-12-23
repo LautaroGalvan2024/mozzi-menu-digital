@@ -1,0 +1,121 @@
+.store-shelf[aria-labelledby="store-offers-title"] {
+  --store-stage: color-mix(in srgb, var(--commerce-action) 36%, #0c1637);
+  isolation: isolate;
+  position: relative;
+  padding: 1.45rem 0 .75rem;
+  background-color: var(--store-stage);
+  border-radius: 1.1rem;
+}
+.store-shelf[aria-labelledby="store-offers-title"]::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 0 -1.45rem;
+  border-radius: 1.6rem;
+  background: radial-gradient(ellipse 47% 440px at 84% -4%, color-mix(in srgb, var(--commerce-action) 67%, var(--commerce-highlight)), transparent 72%),
+    radial-gradient(ellipse 48% 320px at 34% 0, var(--commerce-action), transparent),
+    var(--store-stage);
+  box-shadow: 0 20px 36px -26px var(--commerce-action);
+}
+.store-shelf[aria-labelledby="store-offers-title"] .store-section-heading h2 {
+  color: white;
+  line-height: 1.1;
+  font-size: clamp(1.25rem, 2.35vw, 2rem);
+  letter-spacing: -.044em;
+}
+.store-shelf[aria-labelledby="store-offers-title"] .store-section-heading button {
+  color: #fff;
+  border: 1px solid #ffffff54;
+  background: color-mix(in srgb, var(--store-stage) 36%, transparent);
+  border-radius: 1.5rem;
+  padding-inline: .95rem;
+  font-size: .82rem;
+}
+.store-shelf[aria-labelledby="store-offers-title"] .store-section-heading button:hover {
+  background: color-mix(in srgb, var(--store-stage) 60%, transparent);
+}
+.store-shelf[aria-labelledby="store-offers-title"] .store-section-heading button:focus-visible {
+  outline-color: #fff;
+}
+.store-shelf[aria-labelledby="store-offers-title"] .store-product-card {
+  border: 1px solid #ffffff55;
+  box-shadow: 0 12px 20px -9px #04083352;
+}
+.store-shelf[aria-labelledby="store-offers-title"] .store-card-image {
+  --store-floor: color-mix(in srgb, var(--commerce-secondary) 36%, var(--store-paper));
+  background: radial-gradient(ellipse 33% 4% at 50% 90%, color-mix(in srgb, var(--store-ink) 14%, transparent), transparent 100%),
+    radial-gradient(ellipse 66% 113% at 52% 0%, #fff 10%, #ffffffc7 53%, transparent 90%),
+    radial-gradient(ellipse 74% 38% at 50% 104%, white, transparent 88%),
+    linear-gradient(to bottom, var(--store-tint), var(--store-floor) 74%, var(--store-tint) 88%, var(--store-paper));
+  border-bottom: 0;
+  aspect-ratio: 1.16;
+}
+.store-shelf[aria-labelledby="store-offers-title"] .store-product-media { inset: 12% 8% 10%; }
+.store-shelf[aria-labelledby="store-offers-title"] .store-product-media img { filter: contrast(1.015); }
+.store-shelf[aria-labelledby="store-offers-title"] .store-shelf-track {
+  scrollbar-color: var(--commerce-highlight) #ffffff20;
+  scroll-padding-inline: .9rem;
+}
+
+@media (max-width: 639px) {
+  .store-shelf[aria-labelledby="store-offers-title"] { padding: 1rem 0 .3rem; margin-top: .9rem; }
+  .store-shelf[aria-labelledby="store-offers-title"]::before { inset: 0 -1rem; border-radius: 1.1rem; }
+  .store-shelf[aria-labelledby="store-offers-title"] .store-section-heading { gap: .3rem; }
+  .store-shelf[aria-labelledby="store-offers-title"] .store-section-heading h2 { font-size: clamp(1rem, 5.3vw, 1.35rem); }
+  .store-shelf[aria-labelledby="store-offers-title"] .store-section-heading button {
+    font-size: .73rem;
+    padding-inline: .58rem;
+    min-height: 2.75rem;
+    white-space: nowrap;
+  }
+  .store-shelf[aria-labelledby="store-offers-title"] .store-card-image { aspect-ratio: 1; }
+  .store-shelf[aria-labelledby="store-offers-title"] .store-product-media { inset: 17% 8% 10%; }
+}
+
+@media (prefers-color-scheme: dark) {
+  .store-shelf[aria-labelledby="store-offers-title"] {
+    --store-stage: color-mix(in srgb, var(--commerce-action) 51%, #161526);
+  }
+  .store-shelf[aria-labelledby="store-offers-title"]::before { outline: 1px solid var(--store-night-border); }
+  .store-shelf[aria-labelledby="store-offers-title"] .store-section-heading button { color: #fff; }
+  .store-shelf[aria-labelledby="store-offers-title"] .store-card-image { --store-paper: white; }
+}
+
+/* The native scroller owns snap, focus and gestures. Only the visual response
+   to entering a shelf is animated, and only on browsers with view timelines. */
+@media (prefers-reduced-motion: no-preference) {
+  .store-product-card { transition: transform .26s cubic-bezier(.2, .7, .2, 1); }
+  .store-card-image img,
+  .store-cart-dock svg,
+  .store-hero-cta svg { transition: transform .42s cubic-bezier(.17, .77, .17, 1); }
+
+  .store-card-add,
+  .store-quantity button,
+  .store-card-quantity button { transition: transform .16s ease; }
+
+  .store-card-add:active:not(:disabled),
+  .store-quantity button:active,
+  .store-card-quantity button:active { transform: scale(.96); }
+}
+
+@media (prefers-reduced-motion: no-preference) and (hover: hover) {
+  .store-product-card:hover { transform: translateY(-2px); }
+  .store-product-card:hover .store-card-image img { transform: translateY(-2%) scale(1.045); }
+  .store-hero-cta:hover svg,
+  .store-cart-dock a:hover span:last-child svg { transform: translateX(3px); }
+}
+
+@supports (animation-timeline: view(inline)) {
+  @media (max-width: 1023px) and (prefers-reduced-motion: no-preference) {
+    .store-shelf[aria-labelledby="store-offers-title"] .store-product-card {
+      animation: store-shelf-entry linear both;
+      animation-timeline: view(inline);
+      animation-range: entry 0% exit 100%;
+    }
+  }
+}
+
+@keyframes store-shelf-entry {
+  from, to { transform: scale(.96); opacity: .68; }
+  28%, 72% { transform: scale(1); opacity: 1; }
+}

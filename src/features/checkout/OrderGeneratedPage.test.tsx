@@ -8,7 +8,7 @@ import { OrderGeneratedPage } from './OrderGeneratedPage'
 
 const mocks = vi.hoisted(() => ({ invoke: vi.fn(), clear: vi.fn() }))
 vi.mock('../../lib/supabase/client', () => ({ supabase: { functions: { invoke: mocks.invoke } } }))
-vi.mock('../cart/CartProvider', () => ({ useCart: () => ({ clear: mocks.clear }) }))
+vi.mock('../cart/CartProvider', () => ({ useCart: () => ({ clear: mocks.clear, itemCount: 1 }) }))
 const actionId = '10000000-0000-4000-8000-000000000004'
 function result(): GeneratedOrder {
   return { order: { actionId, displayNumber: 'PED-1', status: 'generated', totalCents: 2200, currencyCode: 'ARS', createdAt: '2026-10-24T12:00:00Z' },

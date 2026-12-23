@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { routePublicCatalog } from './public-catalog-fixture'
+import { expectMerchantTheme } from './commerce-theme'
 
 const restaurantId = '10000000-0000-4000-8000-000000000001'
 const categoryId = '20000000-0000-4000-8000-000000000001'
@@ -112,6 +113,7 @@ test('a successful checkout keeps the confirmation visible while clearing the ca
   })
 
   await page.goto('/r/checkout-test')
+  await expectMerchantTheme(page.locator('.menu-catalog'), catalog.restaurant)
   const shareMenu = page.getByRole('link', { name: /Compartir el menú de Checkout Test por WhatsApp/ })
   await expect(shareMenu).toBeVisible()
   const shareDestination = new URL((await shareMenu.getAttribute('href')) ?? '')
@@ -122,12 +124,15 @@ test('a successful checkout keeps the confirmation visible while clearing the ca
   await page.getByRole('button', { name: /Producto de prueba/ }).click()
   await page.getByRole('button', { name: /Agregar ·/ }).click()
   await page.getByRole('link', { name: /Ver carrito/ }).click()
+  await expectMerchantTheme(page.locator('.menu-cart-page'), catalog.restaurant)
   await page.getByRole('link', { name: 'Continuar' }).click()
+  await expectMerchantTheme(page.locator('.menu-checkout-page'), catalog.restaurant)
   await page.getByLabel('Nombre y apellido').fill('Cliente de prueba')
   await page.getByLabel('Teléfono').fill('+5493492123456')
   await page.getByRole('button', { name: 'Generar pedido' }).click()
 
   await expect(page).toHaveURL('/r/checkout-test/pedido-generado')
+  await expectMerchantTheme(page.locator('.menu-confirmation'), catalog.restaurant)
   await expect(page.getByRole('heading', { name: 'TEST-000001' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Abrir WhatsApp' })).toBeVisible()
   const whatsappWeb = page.getByRole('link', { name: 'Abrir WhatsApp Web' })

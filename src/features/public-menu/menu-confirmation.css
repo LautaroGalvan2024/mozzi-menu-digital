@@ -1,0 +1,119 @@
+.menu-confirmation {
+  padding-block: 16px;
+}
+
+.menu-confirmation > section {
+  max-width: 580px;
+  min-width: 0;
+  padding: 15px;
+  border: 1px solid var(--menu-line);
+  border-radius: 24px;
+  background: var(--menu-surface);
+  box-shadow: var(--menu-shadow);
+}
+
+.menu-confirmation .menu-purchase-identity {
+  justify-content: center;
+  padding: 9px 14px;
+  margin-bottom: 16px;
+  color: var(--menu-deep);
+  background: var(--menu-tint);
+  font-size: 15px;
+}
+
+.menu-confirmation > section > svg {
+  width: 60px;
+  height: 60px;
+  color: #087249;
+  background: #dcf7e9;
+  border-radius: 50%;
+  padding: 10px;
+  stroke-width: 1.9;
+}
+
+.menu-confirmation > section > svg + p {
+  color: var(--menu-success);
+  margin-top: 14px;
+  letter-spacing: .14em;
+}
+
+.menu-confirmation h1 {
+  font-size: 37px;
+  font-weight: 760;
+  letter-spacing: -.04em;
+}
+
+.menu-confirmation h1 + p {
+  font-size: 22px;
+  color: var(--menu-action);
+  margin-top: 4px;
+}
+
+.menu-confirmation details {
+  padding: 3px 16px;
+  border: 1px solid var(--menu-line);
+  border-radius: var(--menu-control-radius);
+  background: var(--menu-surface);
+}
+
+.menu-confirmation summary {
+  padding-block: 11px;
+  min-height: 46px;
+  color: var(--menu-action);
+}
+
+.menu-confirmation pre {
+  padding-bottom: 15px;
+  margin-top: 4px;
+}
+
+.menu-confirmation details + div {
+  margin-top: 20px;
+}
+
+.menu-confirmation > section > div:last-child {
+  gap: 2px;
+}
+
+.menu-confirmation > section > div:last-child > p {
+  line-height: 1.55;
+}
+
+.menu-confirmation > section > div:last-child :is(button, a) {
+  display: grid;
+  place-items: center;
+  min-height: 44px;
+  margin-top: 0;
+  color: var(--menu-action);
+}
+
+@media (min-width: 768px) {
+  .menu-confirmation {
+    padding-block: 24px;
+  }
+
+  .menu-confirmation > section {
+    padding: 26px;
+  }
+
+  .menu-confirmation .menu-purchase-identity {
+    gap: 14px;
+    margin-bottom: 22px;
+    font-size: 17px;
+  }
+
+  .menu-confirmation h1 {
+    font-size: 43px;
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  .menu-confirmation .menu-purchase-identity {
+    color: var(--menu-ink);
+    background: var(--menu-deep);
+  }
+
+  .menu-confirmation details {
+    background: var(--menu-inset);
+  }
+}

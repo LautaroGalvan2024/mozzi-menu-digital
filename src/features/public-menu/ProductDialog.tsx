@@ -109,7 +109,7 @@ function ProductConfiguration({ product, variants, onVariantChange, restaurant, 
           <div className="absolute left-1/2 top-2 z-10 h-1 w-10 -translate-x-1/2 rounded-full bg-white/80 shadow-sm sm:hidden" aria-hidden />
           <button
             type="button"
-            className="absolute right-4 top-4 z-10 grid h-11 w-11 place-items-center rounded-full bg-stone-950/80 text-white shadow-lg backdrop-blur transition hover:bg-stone-950"
+            className="product-dialog-close absolute right-4 top-4 z-10 grid h-11 w-11 place-items-center rounded-full bg-stone-950/80 text-white shadow-lg backdrop-blur transition hover:bg-stone-950"
             onClick={() => dialogRef.current?.close()}
             aria-label="Cerrar"
           >
@@ -121,24 +121,24 @@ function ProductConfiguration({ product, variants, onVariantChange, restaurant, 
               srcSet={image.srcSet}
               sizes="(min-width: 640px) 640px, 100vw"
               decoding="async"
-              className={`h-52 w-full sm:h-64 ${restaurant.channel === 'store' ? 'bg-stone-50 object-contain p-4 sm:p-6' : 'object-cover'}`}
+              className={`h-52 w-full sm:h-64 ${restaurant.channel === 'store' ? 'bg-stone-50 object-contain p-4 sm:p-6' : 'product-dialog-photo object-cover'}`}
               alt={product.name}
             />
           ) : restaurant.channel === 'store' ? (
             <div className="grid h-32 place-items-center bg-stone-100 sm:h-44"><Package className="h-14 w-14 text-stone-400" aria-hidden /><span className="sr-only">Producto sin foto</span></div>
           ) : (
-            <div className="grid h-44 place-items-center bg-orange-50 text-5xl sm:h-56" role="img" aria-label="Sin imagen"><Utensils aria-hidden /></div>
+            <div className="product-dialog-placeholder grid h-44 place-items-center bg-orange-50 text-5xl sm:h-56" role="img" aria-label="Sin imagen"><Utensils aria-hidden /></div>
           )}
-          <div className="p-5 pb-6 sm:p-7 sm:pb-8">
-            <div className="pr-10">
+          <div className="product-dialog-body p-5 pb-6 sm:p-7 sm:pb-8">
+            <div className="product-dialog-description pr-10">
               <h2 id={titleId} className="font-display text-2xl font-bold tracking-tight text-stone-950 sm:text-3xl">{product.family?.name ?? product.name}</h2>
               {product.family ? <label className="field mt-4"><span>Elegí tu variante</span><select value={product.id} onChange={event => onVariantChange(event.target.value)}>{variants.map(variant => <option key={variant.id} value={variant.id}>{variantLabel(variant) || variant.name} · {formatMoney(currentProductPrice(variant, now), restaurant.currencyCode, restaurant.locale)}{!variant.available ? ' · No disponible' : ''}</option>)}</select></label> : null}
               <p className="mt-2 text-sm leading-6 text-stone-600">{product.family?.description ?? product.description}</p>
-              <p className="mt-3 font-display text-xl font-bold text-stone-950">{formatMoney(basePrice, restaurant.currencyCode, restaurant.locale)}</p>
+              <p className="product-dialog-price mt-3 font-display text-xl font-bold text-stone-950">{formatMoney(basePrice, restaurant.currencyCode, restaurant.locale)}</p>
               {advertisedThreshold ? <p className="mt-3 text-sm font-bold text-emerald-800">Desde {advertisedThreshold.minimumQuantity} unidades: {formatMoney(advertisedThreshold.unitPriceCents, restaurant.currencyCode, restaurant.locale)} c/u</p> : null}
               {pricing.appliedQuantityThreshold ? <p className="mt-1 text-sm text-emerald-800" role="status">Precio por cantidad aplicado a las {quantity} unidades.</p> : null}
               {advertisedQuantityPrices.length > 0 ? (
-                <div className="mt-3 flex flex-wrap gap-2" aria-label="Promociones por cantidad">
+                <div className="product-dialog-promotions mt-3 flex flex-wrap gap-2" aria-label="Promociones por cantidad">
                   {advertisedQuantityPrices.map((rule) => (
                     <span key={rule.quantity} className="rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-bold text-emerald-800">
                       {rule.quantity} por {formatMoney(rule.totalPriceCents, restaurant.currencyCode, restaurant.locale)}
@@ -183,7 +183,7 @@ function ProductConfiguration({ product, variants, onVariantChange, restaurant, 
           </div>
         </div>
         <div
-          className="sticky bottom-0 z-10 flex shrink-0 items-center gap-3 border-t border-stone-200 bg-white/95 px-4 pb-4 pt-3 shadow-[0_-10px_28px_rgba(41,37,36,.08)] backdrop-blur sm:gap-4 sm:px-7 sm:pb-6 sm:pt-4"
+          className="product-dialog-actions sticky bottom-0 z-10 flex shrink-0 items-center gap-3 border-t border-stone-200 bg-white/95 px-4 pb-4 pt-3 shadow-[0_-10px_28px_rgba(41,37,36,.08)] backdrop-blur sm:gap-4 sm:px-7 sm:pb-6 sm:pt-4"
           style={{ paddingBottom: 'calc(1rem + env(safe-area-inset-bottom))' }}
         >
           <div className="flex shrink-0 items-center overflow-hidden rounded-xl border border-stone-300 bg-white">
