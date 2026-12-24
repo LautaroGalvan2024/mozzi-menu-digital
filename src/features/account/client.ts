@@ -27,6 +27,10 @@ const messages: Record<string, string> = {
   STORE_ACCOUNT_DISABLED: 'Esta tienda ya no tiene habilitado Mis pedidos.',
   STORE_ACCOUNT_INVALID: 'Revisá los datos e intentá de nuevo.',
   STORE_ORDER_UNAVAILABLE: 'El pedido no está disponible o venció el plazo para guardarlo.',
+  STORE_LIST_DISABLED: 'La tienda deshabilitó Mi lista de reposición. Conservamos tu carrito.',
+  STORE_LIST_CONFLICT: 'Tu lista cambió en otro equipo. Volvé a cargarla y revisá los cambios.',
+  STORE_LIST_UNAVAILABLE: 'Revisá los productos de tu lista. Alguna presentación ya no está disponible.',
+  STORE_HABIT_LIMIT: 'Podés guardar hasta 10 pedidos habituales en esta tienda. Editá o eliminá uno para continuar.',
   STORE_HABIT_CONFLICT: 'El habitual cambió. Volvé a abrirlo antes de editar.',
   STORE_HABIT_UNAVAILABLE: 'No se pudo recuperar el habitual.',
   STORE_CODE_INVALID: 'El código es incorrecto o ya venció. Revisalo o pedí uno nuevo.',
@@ -45,6 +49,7 @@ export class AccountError extends Error {
 export async function accountCall<T>(slug: string, input: { action: string; [key: string]: unknown }, schema: z.ZodType<T>, sessionToken?: string): Promise<T> {
   const { supabase } = await import('../../lib/supabase/client')
   const { data, error } = await supabase.functions.invoke('store-account', {
+    timeout: input.action === 'send' ? 25_000 : 15_000,
     body: { ...input, slug, ...(sessionToken ? { sessionToken } : {}) },
   })
   if (error) {

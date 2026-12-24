@@ -2,6 +2,7 @@
   "version": "5",
   "specifiers": {
     "npm:@supabase/supabase-js@2.117.2": "2.117.2",
+    "npm:nodemailer@11.1.0": "11.1.0",
     "npm:zod@4.6.7": "4.6.7"
   },
   "npm": {
@@ -52,6 +53,9 @@
     },
     "iceberg-js@0.8.1": {
       "integrity": "sha512-1dhVQZXhcHje7798IVM+xoo/1ZdVfzOMIc8/rgVSijRK38EDqOJoGula9N/8ZI5RD8QTxNQtK/Gozpr+qUqRRA=="
+    },
+    "nodemailer@11.1.0": {
+      "integrity": "sha512-Bg69Z1Pb+k6fYoeoyJsNLmRWflW+sINpDq8+Ad5QDyEOT32qk/NpH6elDIqkrcEe7PHLrlRN+RJZp6z0nDFN0w=="
     },
     "tslib@2.8.1": {
       "integrity": "sha512-oJFu94HQb+KVduSUQL7wnpmqnfmLsOA/nAh6b6EH0wCEoK0/mPeXU6c3wKDV83MkOuHPRHtSXKKU99IBazS/2w=="

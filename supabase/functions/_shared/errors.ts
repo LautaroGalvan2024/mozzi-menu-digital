@@ -42,10 +42,30 @@ const DATABASE_ERROR_MAP: Readonly<Record<string, SafeDatabaseError>> = {
     code: "STORE_HABIT_CONFLICT",
     message: "El habitual cambió. Revisá la última versión antes de guardar.",
   },
+  STORE_HABIT_LIMIT: {
+    status: 422,
+    code: "STORE_HABIT_LIMIT",
+    message: "Podés tener hasta 10 habituales en esta tienda. Editá o eliminá uno para crear otro.",
+  },
   STORE_HABIT_UNAVAILABLE: {
     status: 404,
     code: "STORE_HABIT_UNAVAILABLE",
     message: "Ese habitual ya no está disponible.",
+  },
+  STORE_LIST_DISABLED: {
+    status: 403,
+    code: "STORE_LIST_DISABLED",
+    message: "La lista de reposición no está habilitada en esta tienda.",
+  },
+  STORE_LIST_CONFLICT: {
+    status: 409,
+    code: "STORE_LIST_CONFLICT",
+    message: "Tu lista cambió. Revisá la última versión antes de guardar.",
+  },
+  STORE_LIST_UNAVAILABLE: {
+    status: 422,
+    code: "STORE_LIST_UNAVAILABLE",
+    message: "Revisá los productos y las opciones que cambiaron antes de guardar.",
   },
   IMPORT_REVIEW_CHANGED: {
     status: 409,

@@ -21,7 +21,7 @@ const session = {
   profile: { id: '20000000-0000-4000-8000-000000000001', email: 'ana@example.com', firstName: 'Ana', lastName: 'Díaz' },
 }
 
-async function verifyAndCancel(user: ReturnType<typeof userEvent.setup>, cancel: string) {
+async function verifyAndCancel(user: ReturnType<typeof userEvent.setup>, cancel: string | (() => void)) {
   let finish!: () => void
   const pending = new Promise(resolve => { finish = () => resolve(session) })
   call.mockResolvedValueOnce({ sent: true }).mockReturnValueOnce(pending)
@@ -30,12 +30,24 @@ async function verifyAndCancel(user: ReturnType<typeof userEvent.setup>, cancel:
   await user.type(await screen.findByLabelText('Código de verificación'), '246810')
   await user.click(screen.getByRole('button', { name: 'Verificar código' }))
   expect(call.mock.calls.at(-1)?.[1].action).toBe('verify')
-  await user.click(screen.getByRole('button', { name: cancel }))
+  if (typeof cancel === 'function') cancel()
+  else await user.click(screen.getByRole('button', { name: cancel }))
   await act(async () => { finish(); await pending })
 }
 
 describe('Ingreso con código por correo', () => {
   afterEach(() => { cleanup(); vi.resetAllMocks() })
+
+  it('ignora una verificación tardía si ya se envió la compra de invitado', async () => {
+    const user = userEvent.setup()
+    const onGuest = vi.fn()
+    const { rerender } = render(<CheckoutAccount guest={false} onGuest={onGuest} locked={false} />)
+    await user.click(screen.getByRole('button', { name: 'Ingresar con mi correo' }))
+    await verifyAndCancel(user, () => rerender(<CheckoutAccount guest={false} onGuest={onGuest} locked sending />))
+    expect(establish).not.toHaveBeenCalled()
+    expect(onGuest).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'Ingresar con mi correo' })).toBeDisabled()
+  })
 
   it('permite corregir el correo y verifica la última dirección sin requerir un pedido', async () => {
     const user = userEvent.setup()

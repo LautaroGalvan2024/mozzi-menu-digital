@@ -204,15 +204,23 @@ export function CartProvider({ children }: PropsWithChildren) {
     clientAtMs: number
   } | null>(null)
 
+  // When a write fails, the in-memory basket is newer than storage. Never
+  // replace it with stale lines to resolve another tab's edits.
+  const unsavedCart = useRef<string | null>(null)
+  function saveCart(key: string, next: CartLine[]) {
+    try {
+      localStorage.setItem(key, JSON.stringify(next))
+      unsavedCart.current = null
+    } catch {
+      unsavedCart.current = key
+    }
+  }
+
   const persist = useCallback(
     (next: CartLine[]) => {
       setCart({ lines: next, priceChanges: [] })
       if (restaurantSlug) {
-        try {
-          localStorage.setItem(storageKey(restaurantSlug, channel), JSON.stringify(next))
-        } catch {
-          // Keep the in-memory cart usable when storage is disabled or full.
-        }
+        saveCart(storageKey(restaurantSlug, channel), next)
       }
     },
     [restaurantSlug, channel],
@@ -237,11 +245,7 @@ export function CartProvider({ children }: PropsWithChildren) {
         if (before && before.quantity === line.quantity && calculateCartLineTotal(before) !== calculateCartLineTotal(line)) changed.add(line.productName)
       }
       if (restaurantSlug) {
-        try {
-          localStorage.setItem(storageKey(restaurantSlug, channel), JSON.stringify(next))
-        } catch {
-          // Keep the in-memory cart usable when storage is disabled or full.
-        }
+        saveCart(storageKey(restaurantSlug, channel), next)
       }
       return { lines: next, priceChanges: [...changed] }
     })
@@ -280,7 +284,7 @@ export function CartProvider({ children }: PropsWithChildren) {
           const stored = localStorage.getItem(storageKey(restaurantSlug, channel))
           const current = parseStoredCart(stored)
           const reviewed = parseStoredCart(JSON.stringify(lines))
-          if (stored !== null && JSON.stringify(current) !== JSON.stringify(reviewed)) {
+          if (unsavedCart.current !== storageKey(restaurantSlug, channel) && JSON.stringify(current) !== JSON.stringify(reviewed)) {
             setCart({ lines: current, priceChanges: [] })
             return false
           }

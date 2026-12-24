@@ -4,7 +4,14 @@ import { hmacSha256Hex, randomToken, sha256Hex } from "./crypto.ts";
 import { z } from "./deps.ts";
 import { ApiError } from "./errors.ts";
 import { normalizeEmail } from "./normalize.ts";
-import { MAX_ORDER_ITEMS, orderItemSchema, parseInput, singleLine, storeToken } from "./schemas.ts";
+import {
+  MAX_ORDER_ITEMS,
+  orderItemSchema,
+  parseInput,
+  precheckAccountCollections,
+  singleLine,
+  storeToken,
+} from "./schemas.ts";
 
 const uuid = z.uuid();
 const slug = z.string().min(3).max(63).regex(/^[a-z0-9](?:[a-z0-9-]+[a-z0-9])$/);
@@ -13,8 +20,37 @@ const session = { slug, sessionToken: storeToken };
 const email = z.string().trim().max(254).pipe(z.email()).transform(normalizeEmail);
 const code = z.string().regex(/^\d{6}$/);
 const version = z.int().positive();
-const habitItems = z.array(orderItemSchema.omit({ notes: true })).min(1).max(MAX_ORDER_ITEMS)
+const MAX_LIST_ITEMS = 100;
+const proxyAddress = z.union([z.ipv4(), z.ipv6()]);
+
+// Our ingress overwrites X-Real-IP. Other forwarding headers can come from the
+// shopper, so they must never select an OTP or receipt recovery quota bucket.
+export function storeAccountIp(request: Request): string {
+  const value = request.headers.get("x-real-ip")?.trim();
+  return value && value.length <= 64 && proxyAddress.safeParse(value).success
+    ? value
+    : "unavailable";
+}
+
+const cartProductIds = z.array(uuid).max(MAX_ORDER_ITEMS).default([]);
+const merchandise = orderItemSchema.omit({ notes: true });
+const listReview = z.strictObject({
+  version: z.int().nonnegative(),
+  subtotalCents: z.int().nonnegative(),
+  lines: z.array(merchandise.extend({ fromList: z.boolean() })).min(1).max(MAX_ORDER_ITEMS)
+    .refine((lines) =>
+      lines.some((line) => line.fromList) &&
+      lines.reduce((total, line) => total + line.quantity, 0) <= 100
+    ),
+});
+const habitItems = z.array(merchandise).min(1).max(MAX_ORDER_ITEMS)
   .refine((items) => items.reduce((total, item) => total + item.quantity, 0) <= 100);
+const listItems = z.array(merchandise).max(MAX_LIST_ITEMS).refine((items) => {
+  const keys = items.map(({ productId, optionIds }) =>
+    [productId.toLowerCase(), ...optionIds.map((id) => id.toLowerCase()).sort()].join(":")
+  );
+  return new Set(keys).size === keys.length;
+}, "Revisá las opciones de los productos duplicados.");
 const habit = {
   action: z.literal("saveHabit"),
   ...session,
@@ -49,8 +85,22 @@ const accountRequest = z.union([
     ...session,
     actionId: uuid.optional(),
     habitId: uuid.optional(),
-    cartProductIds: z.array(uuid).max(MAX_ORDER_ITEMS).default([]),
+    cartProductIds,
   }).refine((input) => Boolean(input.actionId) !== Boolean(input.habitId)),
+  z.strictObject({
+    action: z.literal("getList"),
+    ...session,
+    cartProductIds,
+    review: listReview.optional(),
+  }),
+  z.strictObject({
+    action: z.literal("saveList"),
+    ...session,
+    cartProductIds,
+    version: z.int().nonnegative(),
+    requestId: uuid,
+    items: listItems,
+  }),
   z.strictObject({ ...habit, createKey: uuid }),
   z.strictObject({ ...habit, id: uuid, version }),
   z.strictObject({ action: z.literal("deleteHabit"), ...session, id: uuid, version }),
@@ -86,6 +136,18 @@ const source = z.object({
   minimumOrderCents: amount,
   stockCaps: z.array(z.object({ productId: uuid, quantity: amount })),
 });
+const replenishment = source.omit({ actionId: true }).extend({
+  version: z.int().nonnegative(),
+  catalogRevision: z.int().positive(),
+  items: z.array(z.object({
+    ...merchandise.shape,
+    name: z.string().min(1).max(160),
+    lineTotalCents: amount,
+  })).max(MAX_LIST_ITEMS),
+  stockCaps: z.array(z.object({ productId: uuid, quantity: amount.max(100) }))
+    .max(MAX_LIST_ITEMS + MAX_ORDER_ITEMS),
+});
+const reviewedList = replenishment.extend({ reviewValid: z.boolean() });
 const history = z.object({
   orders: z.array(z.object({
     ...snapshot,
@@ -117,6 +179,7 @@ function generateCode(): string {
 }
 
 export async function handleStoreAccount(body: unknown, deps: AccountDependencies) {
+  precheckAccountCollections(body, MAX_LIST_ITEMS);
   const input = parseInput(accountRequest, body);
   const call = (action: string, payload: Json) => deps.account(input.slug, action, payload);
   const ipHash = await hmacSha256Hex(deps.rateLimitSecret, `store-account-ip:${deps.ip}`);
@@ -163,12 +226,14 @@ export async function handleStoreAccount(body: unknown, deps: AccountDependencie
       deps.rateLimitSecret,
       `store-account-code:${input.slug}:${recipient}:${purpose}:${otp}`,
     );
-    // This transaction checks the tenant flag and commits the quota even if
-    // the provider is down or the customer enters an incorrect code.
+    // Supply only the token digest to PostgreSQL. A single transaction checks
+    // the tenant, consumes the OTP and issues a session, or records a rejection.
+    const sessionToken = input.action === "verify" ? randomToken(32) : null;
     const quota = await call(input.action === "send" ? "sendCode" : "verifyCode", {
       ipHash,
       emailHash,
       codeHash,
+      ...(sessionToken ? { email: recipient, sessionHash: await sha256Hex(sessionToken) } : {}),
     });
     if (!z.object({ allowed: z.boolean() }).parse(quota).allowed) {
       throw new ApiError(429, "RATE_LIMITED", "Esperá unos minutos para volver a intentar.");
@@ -177,20 +242,14 @@ export async function handleStoreAccount(body: unknown, deps: AccountDependencie
       await deps.sendCode({ email: recipient, code: otp });
       return { sent: true };
     }
-    if (!z.object({ verified: z.boolean() }).parse(quota).verified) {
+    if (!sessionToken || !z.object({ verified: z.boolean() }).parse(quota).verified) {
       throw new ApiError(
         422,
         "STORE_CODE_INVALID",
         "El código no es válido o venció. Revisalo o pedí otro.",
       );
     }
-    const sessionToken = randomToken(32);
-    const data = login.parse(
-      await call("login", {
-        email: recipient,
-        sessionHash: await sha256Hex(sessionToken),
-      }),
-    );
+    const data = login.parse(quota);
     if (data.profile.email !== recipient) throw new Error("Invalid shopper identity");
     return { sessionToken, ...data };
   }
@@ -208,7 +267,7 @@ export async function handleStoreAccount(body: unknown, deps: AccountDependencie
   }
   const { action, sessionToken: _token, slug: _slug, ...args } = input;
   const result = await call(action, { ...args, sessionHash });
-  switch (action) {
+  switch (input.action) {
     case "me":
     case "profile":
       return z.object({ profile }).parse(result);
@@ -216,6 +275,10 @@ export async function handleStoreAccount(body: unknown, deps: AccountDependencie
       return history.parse(result);
     case "source":
       return source.parse(result);
+    case "getList":
+      return input.review ? reviewedList.parse(result) : replenishment.parse(result);
+    case "saveList":
+      return replenishment.parse(result);
     default:
       return ok.parse(result);
   }

@@ -1,4 +1,4 @@
-import { Check, Minus, Plus } from 'lucide-react'
+import { Bookmark, Check, Minus, Plus } from 'lucide-react'
 import { createContext, useContext, useEffect, useMemo, useState } from 'react'
 import { cartProductName, variantLabel } from '../../lib/catalog-presentation'
 import { StoreProductMedia } from './StoreProductMedia'
@@ -46,6 +46,7 @@ export function StoreProductConfigurator({
   acceptsOrders,
   initialProductId,
   onAdd,
+  onSaveToList,
 }: {
   group: PublicCatalogGroup
   categoryName?: string | undefined
@@ -53,6 +54,7 @@ export function StoreProductConfigurator({
   acceptsOrders: boolean
   initialProductId?: string | undefined
   onAdd: (line: CartLine) => void
+  onSaveToList?: ((line: CartLine) => void) | undefined
 }) {
   const now = useStoreServerTime()
   const variants = group.variants
@@ -131,22 +133,29 @@ export function StoreProductConfigurator({
     setError(null)
   }
 
-  function add() {
-    if (!selected.available || !acceptsOrders) return
+  function submit(destination: 'cart' | 'list') {
+    const saving = destination === 'list'
+    const send = saving ? onSaveToList : onAdd
+    if (!send || (!saving && (!selected.available || !acceptsOrders))) return
+    if (saving && selectedOptions.length > 30) {
+      setError('El producto admite hasta 30 opciones seleccionadas.')
+      return
+    }
     for (const optionGroup of selected.optionGroups) {
       const count = selections[optionGroup.id]?.length ?? 0
-      if (count < optionGroup.minSelect || count > optionGroup.maxSelect) {
-        setError(`${optionGroup.name}: elegí entre ${optionGroup.minSelect} y ${optionGroup.maxSelect}.`)
+      const minimum = saving && optionGroup.required ? Math.max(1, optionGroup.minSelect) : optionGroup.minSelect
+      if (count < minimum || count > optionGroup.maxSelect) {
+        setError(`${optionGroup.name}: elegí entre ${minimum} y ${optionGroup.maxSelect}.`)
         return
       }
     }
-    onAdd({
+    send({
       key: crypto.randomUUID(),
       productId: selected.id,
       productName: cartProductName(selected),
       productImagePath: selected.imagePath ?? group.family?.imagePath ?? null,
       quantity,
-      notes: notes.trim(),
+      notes: saving ? '' : notes.trim(),
       unitPriceCents,
       quantityPrices: selected.quantityPrices,
       quantityThreshold: selected.quantityThreshold ?? null,
@@ -204,8 +213,11 @@ export function StoreProductConfigurator({
           <StoreQuantityInput label={`Cantidad de ${selected.name}`} quantity={quantity} onQuantityChange={setQuantity} />
           <button type="button" onClick={() => setQuantity(value => Math.min(100, value + 1))} aria-label="Sumar uno"><Plus aria-hidden /></button>
         </div>
-        <button type="button" className="store-add-primary" disabled={!selected.available || !acceptsOrders} onClick={add}><span>Agregar al carrito</span><strong>{money(pricing.totalCents)}</strong></button>
+        <button type="button" className="store-add-primary" disabled={!selected.available || !acceptsOrders} onClick={() => submit('cart')}><span>Agregar al carrito</span><strong>{money(pricing.totalCents)}</strong></button>
       </div>
+      {onSaveToList && <button type="button" className="store-save-list" onClick={() => submit('list')}>
+        <Bookmark size={17} aria-hidden />Guardar en mi lista
+      </button>}
       {!acceptsOrders ? <p className="store-purchase-help">El comercio tiene los pedidos pausados. Podés seguir explorando el catálogo.</p> : !selected.available ? <p className="store-purchase-help">Esta combinación no está disponible por el momento.</p> : null}
     </div>
   </div>

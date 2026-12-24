@@ -91,8 +91,9 @@ returns boolean language sql stable security definer set search_path = '' as $$
   )
 $$;
 
-create function public.set_store_account_enabled(p_restaurant_slug text, p_enabled boolean)
-returns boolean language plpgsql volatile security definer set search_path = '' as $$
+-- Shared by opt-in store features. Lock the membership for the whole change.
+create function private.store_feature_admin(p_restaurant_slug text)
+returns uuid language plpgsql volatile set search_path = '' as $$
 declare tenant uuid;
 begin
   -- A global platform role is not a membership of this store.
@@ -102,7 +103,17 @@ begin
     where r.slug = p_restaurant_slug and r.status = 'active'
       and m.role = 'restaurant_admin' and m.status = 'active'
     for share of r, m, p;
-  if tenant is null or p_enabled is null then
+  if tenant is null then
+    raise exception using errcode = '42501', message = 'STORE_ACCOUNT_FORBIDDEN';
+  end if;
+  return tenant;
+end $$;
+
+create function public.set_store_account_enabled(p_restaurant_slug text, p_enabled boolean)
+returns boolean language plpgsql volatile security definer set search_path = '' as $$
+declare tenant uuid := private.store_feature_admin(p_restaurant_slug);
+begin
+  if p_enabled is null then
     raise exception using errcode = '42501', message = 'STORE_ACCOUNT_FORBIDDEN';
   end if;
   insert into private.commerce_workflow_flags as f (restaurant_id, store_account)
@@ -357,6 +368,31 @@ returns jsonb language sql stable set search_path = '' as $$
   )
 $$;
 
+-- Resolve all configurations of a product together, including the existing cart.
+-- Untracked products have no cap, while a tracked, sold-out SKU returns zero.
+create function private.store_merchandise_context(p_tenant uuid, p_lines jsonb, p_cart_ids jsonb)
+returns jsonb language sql stable set search_path = '' as $$
+  with ids as (
+    select (item->>'productId')::uuid as id from jsonb_array_elements(p_lines) item
+    union select value::uuid from jsonb_array_elements_text(p_cart_ids)
+  )
+  select jsonb_build_object(
+    'items', p_lines, 'serverNow', statement_timestamp(), 'catalogRevision', cr.revision,
+    'minimumOrderCents', r.minimum_order_cents, 'currencyCode', r.currency_code, 'locale', r.locale,
+    'stockCaps', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'productId', b.product_id, 'quantity', least(100, greatest(0, b.on_hand - b.reserved))
+      ) order by b.product_id)
+      from ids join public.inventory_balances b on b.product_id = ids.id and b.restaurant_id = r.id
+      join public.products p on p.id = b.product_id and p.restaurant_id = r.id and p.active and p.deleted_at is null
+      join public.categories c on c.id = p.category_id and c.restaurant_id = r.id and c.active and c.deleted_at is null
+      left join public.product_families f on f.id = p.family_id and f.restaurant_id = r.id
+      where r.inventory_mode = 'enforced' and r.inventory_cutover_id is null and (f.id is null or f.active)
+    ), '[]'::jsonb)
+  ) from public.restaurants r join private.catalog_revisions cr on cr.restaurant_id = r.id
+  where r.id = p_tenant
+$$;
+
 create function private.store_account_source(p_tenant uuid, p_customer uuid, p_input jsonb)
 returns jsonb language plpgsql stable set search_path = '' as $$
 declare
@@ -379,28 +415,8 @@ begin
         and l.restaurant_id = p_tenant and l.customer_id = p_customer;
     if not found then raise exception using errcode = '22023', message = 'STORE_ORDER_UNAVAILABLE'; end if;
   end if;
-  -- Consider all configurations together, including the existing cart. Untracked
-  -- SKUs have no cap, while a tracked, sold-out SKU explicitly returns zero.
-  return (
-    with ids as (
-      select (item->>'productId')::uuid as id from jsonb_array_elements(lines) item
-      union select value::uuid from jsonb_array_elements_text(cart_ids)
-    )
-    select jsonb_build_object(
-      'actionId', source_id, 'items', lines, 'serverNow', statement_timestamp(),
-      'minimumOrderCents', r.minimum_order_cents, 'currencyCode', r.currency_code, 'locale', r.locale,
-      'stockCaps', coalesce((
-        select jsonb_agg(jsonb_build_object(
-          'productId', b.product_id, 'quantity', least(100, greatest(0, b.on_hand - b.reserved))
-        ) order by b.product_id)
-        from ids join public.inventory_balances b on b.product_id = ids.id and b.restaurant_id = r.id
-        join public.products p on p.id = b.product_id and p.restaurant_id = r.id and p.active and p.deleted_at is null
-        join public.categories c on c.id = p.category_id and c.restaurant_id = r.id and c.active and c.deleted_at is null
-        left join public.product_families f on f.id = p.family_id and f.restaurant_id = r.id
-        where r.inventory_mode = 'enforced' and r.inventory_cutover_id is null and (f.id is null or f.active)
-      ), '[]'::jsonb)
-    ) from public.restaurants r where r.id = p_tenant
-  );
+  return (private.store_merchandise_context(p_tenant, lines, cart_ids) - 'catalogRevision')
+    || jsonb_build_object('actionId', source_id);
 end $$;
 
 -- Do not reserve stock while editing a list. Only the server supplies the
@@ -499,11 +515,12 @@ begin
     raise exception using errcode = '22023', message = 'STORE_ACCOUNT_INVALID';
   else
     -- A retry may come from a new session or after a price or list change.
-    -- Serialize only this buyer's draft and compare its original input.
+    -- Serialize creates for one buyer. Different draft keys compete for the
+    -- same last slot. Compare a retry before applying the per-buyer cap.
     draft_key := (p_input->>'createKey')::uuid;
     draft_hash := extensions.digest(jsonb_build_object('name', label, 'items', p_input->'items')::text, 'sha256');
     perform pg_advisory_xact_lock(hashtextextended(
-      'store-habit:' || p_tenant::text || ':' || p_customer::text || ':' || draft_key::text, 0
+      'store-habit:' || p_tenant::text || ':' || p_customer::text, 0
     ));
     select h.create_hash into original_hash from private.store_customer_habits h
       where h.restaurant_id = p_tenant and h.customer_id = p_customer and h.create_key = draft_key;
@@ -512,6 +529,10 @@ begin
         raise exception using errcode = '22023', message = 'STORE_HABIT_CONFLICT';
       end if;
       return '{"ok":true}'::jsonb;
+    end if;
+    if (select count(*) from private.store_customer_habits h
+        where h.restaurant_id = p_tenant and h.customer_id = p_customer) >= 10 then
+      raise exception using errcode = '22023', message = 'STORE_HABIT_LIMIT';
     end if;
   end if;
   if p_delete then
@@ -532,8 +553,8 @@ begin
   return '{"ok":true}'::jsonb;
 end $$;
 
--- Only Edge calls this RPC, issuing login after a successful verifyCode.
--- The checkout contact phone remains independent of the account.
+-- Verification, OTP consumption and session issuance share a single tenant
+-- and feature lock. The service has no separate login operation to replay.
 create function public.store_account(p_action text, p_restaurant_slug text, p_input jsonb)
 returns jsonb language plpgsql volatile security definer set search_path = '' as $$
 declare
@@ -545,18 +566,26 @@ declare
   family_name text;
   page_offset integer;
   normalized_email text;
+  verification jsonb;
 begin
   if jsonb_typeof(p_input) is distinct from 'object' or pg_column_size(p_input) > 131072 then
     raise exception using errcode = '22023', message = 'STORE_ACCOUNT_INVALID';
   end if;
   tenant := private.store_account_tenant(p_restaurant_slug);
-  if p_action in ('sendCode', 'verifyCode') then
-    return private.store_email_code(tenant, p_input, p_action = 'sendCode');
-  end if;
-  if p_action = 'logout' then
+  if p_action = 'sendCode' then
+    return private.store_email_code(tenant, p_input, true);
+  elsif p_action = 'logout' then
     delete from private.store_customer_sessions where restaurant_id = tenant and token_hash = session_hash;
     return '{"ok":true}'::jsonb;
   elsif p_action = 'login' then
+    raise exception using errcode = '22023', message = 'STORE_ACCOUNT_INVALID';
+  elsif p_action = 'verifyCode' then
+    verification := private.store_email_code(tenant, p_input, false);
+    -- Return, do not raise. Rate counters and failed attempts must commit.
+    if verification->'verified' is distinct from 'true'::jsonb
+      or verification->'allowed' is distinct from 'true'::jsonb then
+      return verification;
+    end if;
     normalized_email := lower(btrim(p_input->>'email'));
     if coalesce(normalized_email, '') !~ '^[^[:space:][:cntrl:]@]+@[^[:space:][:cntrl:]@]+\.[^[:space:][:cntrl:]@]+$'
       or char_length(normalized_email) > 254 or coalesce(session_hash, '') !~ '^[0-9a-f]{64}$' then
@@ -593,17 +622,19 @@ begin
     return private.store_account_source(tenant, customer.id, p_input);
   elsif p_action in ('saveHabit', 'deleteHabit') then
     return private.write_store_habit(tenant, customer.id, p_input, p_action = 'deleteHabit');
-  elsif p_action is null or p_action not in ('login', 'me') then
+  elsif p_action is null or p_action not in ('verifyCode', 'me') then
     raise exception using errcode = '22023', message = 'STORE_ACCOUNT_INVALID';
   end if;
   return jsonb_build_object('profile', jsonb_build_object(
     'id', customer.id, 'email', customer.email, 'firstName', customer.first_name, 'lastName', customer.last_name
-  )) || case when p_action = 'login' then jsonb_build_object('expiresAt', expires) else '{}'::jsonb end;
+  )) || case when p_action = 'verifyCode' then verification || jsonb_build_object('expiresAt', expires)
+             else '{}'::jsonb end;
 exception when invalid_text_representation or numeric_value_out_of_range then
   raise exception using errcode = '22023', message = 'STORE_ACCOUNT_INVALID';
 end $$;
 
-revoke all on function private.store_account_tenant(text), private.store_session_customer(uuid,text),
+revoke all on function private.store_feature_admin(text), private.store_merchandise_context(uuid,jsonb,jsonb),
+  private.store_account_tenant(text), private.store_session_customer(uuid,text),
   private.store_code_allowed(text,text,interval,integer),
   private.store_email_code(uuid,jsonb,boolean),
   private.create_commerce_order_before_account(jsonb,text,text,text), private.create_commerce_order(jsonb,text,text,text),

@@ -147,6 +147,34 @@ describe('Mis pedidos', () => {
     expect(localStorage.getItem(cartKey)).toEqual(JSON.stringify([cartLine]))
   })
 
+  it.each(['before', 'during'])('protects an uncertain checkout %s a repeat review', async timing => {
+    const key = 'mozzi:checkout-attempt:store:almacen'
+    const attempt = (status: string) => sessionStorage.setItem(key, JSON.stringify({
+      version: 2, fingerprint: 'f'.repeat(64), idempotencyKey: actionId, status, createdAt: Date.now(),
+    }))
+    try {
+      const user = mount()
+      if (timing === 'before') attempt('uncertain')
+      await user.click(within(await screen.findByRole('article', { name: 'Semanal' })).getByRole('button', { name: 'Volver a pedir' }))
+      if (timing === 'during') {
+        const confirm = await screen.findByRole('button', { name: 'Combinar con mi carrito' })
+        vi.mocked(fetchPublicProductsByIds).mockImplementationOnce(async () => {
+          attempt('uncertain')
+          return { products: [product], revision: 1 }
+        })
+        await user.click(confirm)
+      }
+      expect(await screen.findByRole('alert')).toHaveTextContent('pedido pendiente de confirmar')
+      expect(localStorage.getItem(cartKey)).toBe(JSON.stringify([cartLine]))
+      attempt('rejected')
+      await user.click(screen.getByRole('button', { name: 'Volver a revisar' }))
+      await user.click(await screen.findByRole('button', { name: 'Combinar con mi carrito' }))
+      expect(await screen.findByText('Carrito en revisión')).toBeVisible()
+    } finally {
+      sessionStorage.removeItem(key)
+    }
+  })
+
   it('reprices the combined cart, requires a second review after changes and only then navigates', async () => {
     const user = mount()
     await user.click(within(await screen.findByRole('article', { name: 'Pedido QA-1' })).getByRole('button', { name: 'Volver a pedir' }))

@@ -18,6 +18,14 @@ create function pg_temp.challenge(ip integer, recipient integer, code integer) r
   select jsonb_build_object('ipHash',repeat(md5('ip-' || ip),2), 'emailHash',repeat(md5('email-' || recipient),2),
     'codeHash',repeat(md5('code-' || code),2))
 $$;
+-- Each synthetic challenge models a fresh email verification after cooldown.
+create function pg_temp.verify_buyer(token text, identity jsonb, store text default 'store-10')
+returns jsonb language plpgsql as $$
+declare challenge jsonb := pg_temp.challenge(500,500+ascii(token),ascii(token));
+begin
+  perform pg_temp.account('sendCode',null,challenge,store);
+  return pg_temp.account('verifyCode',token,challenge || identity,store);
+end $$;
 create function pg_temp.purchase_request(n integer, token text default null, tenant integer default 10)
 returns jsonb language sql as $$
   select jsonb_build_object('restaurantSlug', 'store-' || tenant, 'checkoutMode', 'whatsapp', 'channel', 'store',
@@ -31,7 +39,7 @@ create function pg_temp.checkout(n integer, token text default null) returns jso
   select public.create_order_transaction(pg_temp.purchase_request(n, token), repeat('1',64), repeat('2',64), repeat('3',64))
 $$;
 grant execute on function pg_temp.sid(integer), pg_temp.account(text,text,jsonb,text), pg_temp.line(integer,integer),
-  pg_temp.challenge(integer,integer,integer),
+  pg_temp.challenge(integer,integer,integer), pg_temp.verify_buyer(text,jsonb,text),
   pg_temp.purchase_request(integer,text,integer), pg_temp.checkout(integer,text) to service_role, authenticated;
 
 insert into auth.users (id, email, email_confirmed_at, raw_user_meta_data)
@@ -107,8 +115,10 @@ select is(pg_temp.account('verifyCode',null,pg_temp.challenge(1,1,1),'store-11')
   '{"allowed":true,"verified":false}'::jsonb,'code cannot be used at another store');
 select is(pg_temp.account('verifyCode',null,pg_temp.challenge(1,2,1)),
   '{"allowed":true,"verified":false}'::jsonb,'code cannot be used by another recipient');
-select is(pg_temp.account('verifyCode',null,pg_temp.challenge(1,1,1)),
-  '{"allowed":true,"verified":true}'::jsonb,'email code succeeds once');
+select throws_ok($$select pg_temp.account('me','1')$$,'22023','STORE_SESSION_INVALID','no session before verified login');
+select is(pg_temp.account('verifyCode','1',pg_temp.challenge(1,1,1) || '{"email":"code1@example.test"}')#>>'{profile,email}',
+  'code1@example.test','verification issues the session under the same lock');
+select is(pg_temp.account('me','1')#>>'{profile,email}','code1@example.test','successful verification created a usable session');
 select is(pg_temp.account('verifyCode',null,pg_temp.challenge(1,1,1)),
   '{"allowed":true,"verified":false}'::jsonb,'consumed code is not replayable');
 select is(pg_temp.account('sendCode',null,pg_temp.challenge(1,3,1)), '{"allowed":true}'::jsonb,'issue another code');
@@ -134,8 +144,8 @@ update private.store_code_limits set started_at = now() - interval '61 seconds'
 select is(pg_temp.account('sendCode',null,pg_temp.challenge(1,3,2)), '{"allowed":true}'::jsonb,'resend after cooldown');
 select is(pg_temp.account('verifyCode',null,pg_temp.challenge(1,3,1)),
   '{"allowed":true,"verified":false}'::jsonb,'resend replaces the previous code');
-select is(pg_temp.account('verifyCode',null,pg_temp.challenge(1,3,2)),
-  '{"allowed":true,"verified":true}'::jsonb,'replacement has its own attempts');
+select is(pg_temp.account('verifyCode','2',pg_temp.challenge(1,3,2) || '{"email":"code2@example.test"}')->>'verified',
+  'true','replacement has its own attempts');
 update private.store_email_codes set expires_at = clock_timestamp() - interval '1 second'
   where email_hash = pg_temp.challenge(99,101,1)->>'emailHash';
 select is(pg_temp.account('verifyCode',null,pg_temp.challenge(1,101,1)),
@@ -152,17 +162,22 @@ select is(pg_temp.account('sendCode',null,pg_temp.challenge(10,10,1),'store-11')
   '{"allowed":false}'::jsonb,'shared delivery cap is 250 per day across stores');
 select is(pg_temp.account('verifyCode',null,pg_temp.challenge(10,10,1),'store-11'),
   '{"allowed":true,"verified":false}'::jsonb,'denied send does not persist a usable code');
-select is((select count(*) from private.store_customers),0::bigint,'no accounts before verified login');
+select is((select count(*) from private.store_customers),2::bigint,'only successful verifications create accounts');
+select is((select count(*) from private.store_customer_sessions),2::bigint,'failed attempts and retries create no sessions');
+-- Isolate subsequent fixture creation from the global-limit boundary test.
+update private.store_code_limits set hits=1 where bucket='send-day';
 
 set local role service_role;
-select throws_ok($$select pg_temp.account('login','a','{"phone":"+5491111111111"}')$$,
+select throws_ok($$select pg_temp.account('login','a','{"email":"buyer@example.test"}')$$,
+  '22023','STORE_ACCOUNT_INVALID','service cannot independently mint sessions');
+select throws_ok($$select pg_temp.verify_buyer('a','{"phone":"+5491111111111"}')$$,
   '22023','STORE_ACCOUNT_INVALID','checkout phone cannot be a login identity');
-select throws_ok($$select pg_temp.account('login','a','{"email":"buyer"}')$$,
+select throws_ok($$select pg_temp.verify_buyer('a','{"email":"buyer"}')$$,
   '22023','STORE_ACCOUNT_INVALID','invalid email is rejected');
 create temporary table accounts as
-  select pg_temp.account('login','a','{"email":" BUYER@Example.TEST "}') buyer,
-         pg_temp.account('login','b','{"email":"other@example.test"}') another,
-         pg_temp.account('login','c','{"email":"buyer@example.test"}','store-11') foreign_buyer;
+  select pg_temp.verify_buyer('a','{"email":" BUYER@Example.TEST "}') buyer,
+         pg_temp.verify_buyer('b','{"email":"other@example.test"}') another,
+         pg_temp.verify_buyer('c','{"email":"buyer@example.test"}','store-11') foreign_buyer;
 select ok((select buyer#>>'{profile,id}' <> foreign_buyer#>>'{profile,id}' and (buyer->>'expiresAt')::timestamptz > now()
   and not buyer ? 'sessionHash' from accounts),'same email in different stores has independent profiles');
 select ok((select buyer#>>'{profile,email}' = 'buyer@example.test' and not (buyer->'profile' ? 'phone') from accounts),
@@ -208,7 +223,7 @@ select is(pg_temp.checkout(103,'a')->>'idempotentReplay','true','checkout retry 
 select throws_ok($$select pg_temp.checkout(103,'b')$$,'22023','IDEMPOTENCY_CONFLICT',
   'a different session using the same checkout phone cannot replay this buyer order');
 select throws_ok($$select pg_temp.checkout(103)$$,'22023','IDEMPOTENCY_CONFLICT','signed checkout cannot replay as guest');
-select is(pg_temp.account('login','d','{"email":"buyer@example.test"}')#>>'{profile,firstName}', 'Synthetic',
+select is(pg_temp.verify_buyer('d','{"email":"buyer@example.test"}')#>>'{profile,firstName}', 'Synthetic',
   're-authenticating preserves profile and account');
 select is(pg_temp.checkout(103,'d')->>'idempotentReplay','true','fresh session for same account can recover attempt');
 select is(jsonb_array_length(pg_temp.account('history')->'orders'),2,'auto-link occurs exactly once');
@@ -287,6 +302,16 @@ select is(pg_temp.account('history','b')->'habits','[]'::jsonb,'no other buyer l
 select is(pg_temp.account('saveHabit','b',(select body from habit_draft)),
   '{"ok":true}'::jsonb, 'same key is independent for a different customer');
 select is(jsonb_array_length(pg_temp.account('history','b')->'habits'),1,'second buyer receives a separate habit');
+select is((select count(pg_temp.account('saveHabit','b',body || jsonb_build_object('createKey',pg_temp.sid(n))))
+  from habit_draft cross join generate_series(400,408) n),9::bigint,'buyer may create ten habits including first');
+select throws_ok($$select pg_temp.account('saveHabit','b',(select body || jsonb_build_object('createKey',pg_temp.sid(409)) from habit_draft))$$,
+  '22023','STORE_HABIT_LIMIT','eleventh unique habit rejected');
+select is(pg_temp.account('saveHabit','b',(select body from habit_draft)),'{"ok":true}'::jsonb,'idempotent replay works at capacity');
+select is(jsonb_array_length(pg_temp.account('history','b')->'habits'),10,'no duplicate or over-limit history');
+select is(pg_temp.account('deleteHabit','b',pg_temp.account('history','b')#>'{habits,0}'),'{"ok":true}'::jsonb,
+  'buyer can free one slot');
+select is(pg_temp.account('saveHabit','b',(select body || jsonb_build_object('createKey',pg_temp.sid(409)) from habit_draft)),
+  '{"ok":true}'::jsonb,'a deleted habit frees its slot');
 select is(pg_temp.account('saveHabit','c',(select body || jsonb_build_object('items',jsonb_build_array(pg_temp.line(41,2)))
   from habit_draft),'store-11'),'{"ok":true}'::jsonb, 'same draft key is independent in another store');
 select throws_ok($$select pg_temp.account('source','b',jsonb_build_object('habitId',(select h->>'id' from saved_habit)))$$,
@@ -374,7 +399,9 @@ select is(public.set_store_account_enabled('store-10',true),true,'admin can re-e
 select throws_ok($$select pg_temp.account('me')$$,'22023','STORE_SESSION_INVALID','enabling again never revives old sessions');
 select is(pg_temp.account('verifyCode',null,pg_temp.challenge(9,9,9)),
   '{"allowed":true,"verified":false}'::jsonb,'reenabling the store cannot revive an unconsumed code');
-select is(pg_temp.account('login','f','{"email":"buyer@example.test"}')#>>'{profile,firstName}','Synthetic',
+select throws_ok($$select pg_temp.account('login','a','{"email":"buyer@example.test"}')$$,
+  '22023','STORE_ACCOUNT_INVALID','old login request cannot mint a session after OFF/ON');
+select is(pg_temp.verify_buyer('f','{"email":"buyer@example.test"}')#>>'{profile,firstName}','Synthetic',
   'disabling retains buyer profile');
 select is(jsonb_array_length(pg_temp.account('history','f')->'habits'),1,'disabling retains saved list');
 select is(jsonb_array_length(pg_temp.account('history','c','{}','store-11')->'orders'),2,'other tenant remains unaffected');

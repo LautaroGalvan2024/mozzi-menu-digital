@@ -1,13 +1,20 @@
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type PropsWithChildren } from 'react'
 import { commerceStorageKey } from '../../lib/commerce-channel'
 import { env } from '../../lib/env'
-import { fetchStoreAccountEnabled } from '../public-menu/api'
+import { fetchReplenishmentEnabled, fetchStoreAccountEnabled } from '../public-menu/api'
+import { watchBuyerSettings } from './availability'
 import type { CustomerSession } from './client'
 
 export const accountKey = (slug: string) => ['store-account-enabled', slug] as const
 
+const listKey = (slug: string) => ['store-replenishment-enabled', slug] as const
+
 interface StoreAccount {
+  listEnabled: boolean
+  listChecking: boolean
+  listFailed: boolean
+  retryList: () => void
   slug: string
   enabled: boolean
   checking: boolean
@@ -38,6 +45,7 @@ function readToken(key: string) {
 }
 
 export function StoreAccountProvider({ slug, children }: PropsWithChildren<{ slug: string }>) {
+  const cache = useQueryClient()
   const storageKey = commerceStorageKey('account-v1', slug, 'store')
   const [saved, setSaved] = useState(() => readToken(storageKey))
   const [session, setSession] = useState<CustomerSession | null>(null)
@@ -55,6 +63,16 @@ export function StoreAccountProvider({ slug, children }: PropsWithChildren<{ slu
   // A transient refresh error must not silently switch an active checkout to guest.
   // The server rechecks this flag and the session in the order transaction.
   const enabled = flag.data === true && (!flag.isError || !!session)
+  const list = useQuery({
+    queryKey: listKey(slug),
+    enabled,
+    retry: false,
+    refetchOnWindowFocus: 'always',
+    refetchOnReconnect: true,
+    refetchInterval: 30_000,
+    queryFn: () => fetchReplenishmentEnabled(slug),
+  })
+  const listEnabled = enabled && list.data === true
   const clear = useCallback((timedOut: boolean) => {
     try { sessionStorage.removeItem(storageKey) } catch { /* In-memory session only. */ }
     setSaved(null)
@@ -78,12 +96,16 @@ export function StoreAccountProvider({ slug, children }: PropsWithChildren<{ slu
   }, [flag.isError, refresh])
   const onError = useCallback((error: unknown) => {
     if (!(error instanceof Error) || !('code' in error)) return
+    if (error.code === 'STORE_LIST_DISABLED' || error.code === 'STORE_ACCOUNT_DISABLED') {
+      void cache.cancelQueries({ queryKey: listKey(slug) })
+      cache.setQueryData(listKey(slug), false)
+    }
     if (error.code === 'STORE_SESSION_INVALID') clear(true)
     if (error.code === 'STORE_ACCOUNT_DISABLED') {
       clear(false)
       void refresh()
     }
-  }, [clear, refresh])
+  }, [cache, clear, refresh, slug])
   const signOut = useCallback(() => {
     clear(false)
     if (session) void import('./client').then(({ accountCall, successSchema }) =>
@@ -92,8 +114,11 @@ export function StoreAccountProvider({ slug, children }: PropsWithChildren<{ slu
   }, [clear, session, slug])
 
   useEffect(() => {
-    if (flag.data === false) clear(false)
-  }, [clear, flag.data])
+    if (flag.data === false) {
+      clear(false)
+      cache.removeQueries({ queryKey: listKey(slug) })
+    }
+  }, [cache, clear, flag.data, slug])
   useEffect(() => {
     if (!enabled || !saved || restoreFailed) return
     if (Date.parse(saved.expiresAt) <= Date.now()) { clear(true); return }
@@ -122,10 +147,19 @@ export function StoreAccountProvider({ slug, children }: PropsWithChildren<{ slu
     return () => clearTimeout(timer)
   }, [session, clear])
 
+  useEffect(() => watchBuyerSettings(slug, () => {
+    void cache.invalidateQueries({ queryKey: accountKey(slug) })
+    void cache.invalidateQueries({ queryKey: listKey(slug) })
+  }), [cache, slug])
+
+  const listChecking = enabled && list.isPending
+  const listFailed = enabled && list.isError && list.data === undefined
+  const retryList = list.refetch
   const value = useMemo<StoreAccount>(() => ({
+    listEnabled, listChecking, listFailed, retryList,
     slug, enabled, checking: flag.isLoading, restoring: !!saved && !restoreFailed && (enabled || flag.isLoading),
     restoreFailed, retryRestore,
     session: enabled ? session : null, expired, establish, onError, signOut,
-  }), [slug, enabled, flag.isLoading, restoreFailed, retryRestore, saved, session, expired, establish, onError, signOut])
+  }), [listEnabled, listChecking, listFailed, retryList, slug, enabled, flag.isLoading, restoreFailed, retryRestore, saved, session, expired, establish, onError, signOut])
   return <AccountContext.Provider value={value}>{children}</AccountContext.Provider>
 }

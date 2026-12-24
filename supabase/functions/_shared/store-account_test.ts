@@ -1,7 +1,7 @@
 import type { Json } from "../../../src/types/database.generated.ts";
 import { hmacSha256Hex, sha256Hex } from "./crypto.ts";
 import { ApiError, databaseApiError } from "./errors.ts";
-import { handleStoreAccount } from "./store-account.ts";
+import { handleStoreAccount, storeAccountIp } from "./store-account.ts";
 import { assert, assertEquals, assertRejects } from "./test-assert.ts";
 
 const slug = "tienda-prueba";
@@ -22,6 +22,25 @@ const snapshot = { ...item, name: "Yerba", lineTotalCents: 14000 };
 const habit = { name: "Semanal", items: [item] };
 const draft = { ...habit, createKey: "adaabbcc-1111-4444-8888-000000000003" };
 
+Deno.test("account quotas trust only a single valid X-Real-IP from the ingress", () => {
+  const headers = new Headers({
+    "cf-connecting-ip": "192.0.2.2",
+    "x-forwarded-for": "192.0.2.3, 192.0.2.4",
+  });
+  const read = () => storeAccountIp(new Request("https://shop.example.test/", { headers }));
+  assertEquals(read(), "unavailable");
+  for (const address of ["192.0.2.1", "2001:db8::1", "::1"]) {
+    headers.set("X-Real-IP", address);
+    assertEquals(read(), address);
+  }
+  headers.append("x-real-ip", "192.0.2.1");
+  assertEquals(read(), "unavailable");
+  for (const invalid of ["", "not-an-ip", "192.0.2.1:444", "999.1.1.1", "1".repeat(65)]) {
+    headers.set("x-real-ip", invalid);
+    assertEquals(read(), "unavailable");
+  }
+});
+
 function fixture(tenantSlug = slug) {
   const calls: { action: string; input: Json }[] = [];
   const messages: { email: string; code: string }[] = [];
@@ -35,8 +54,7 @@ function fixture(tenantSlug = slug) {
       claimed: false,
     }],
     ["sendCode", { allowed: true }],
-    ["verifyCode", { allowed: true, verified: true }],
-    ["login", { profile, expiresAt: expiry }],
+    ["verifyCode", { allowed: true, verified: true, profile, expiresAt: expiry }],
     ["me", { profile }],
     ["profile", { profile }],
   ]);
@@ -62,7 +80,7 @@ function fixture(tenantSlug = slug) {
   return { run, calls, messages, replies, quotas };
 }
 
-Deno.test("delivery uses the normalized email after quotas and only HMACs are sent before verification", async () => {
+Deno.test("delivery checks quotas with HMACs only and verification never transmits the OTP or session token", async () => {
   const { run, calls, messages, replies } = fixture();
   replies.set("sendCode", { allowed: false });
   await assertRejects(
@@ -97,12 +115,19 @@ Deno.test("delivery uses the normalized email after quotas and only HMACs are se
     codeHash: await hmacSha256Hex(secret, `store-account-code:${slug}:${email}:login:${otp}`),
   };
   assertEquals(calls[1]?.input, hashes);
-  assertEquals(calls[2]?.input, hashes);
-  assertEquals(calls[3]?.input, {
-    ...hashes,
-    codeHash: await hmacSha256Hex(secret, `store-account-code:${slug}:${email}:login:012345`),
-  });
-  assert(!JSON.stringify(calls).includes(email));
+  assert(!JSON.stringify(calls.slice(0, 2)).includes(email));
+  for (const [index, code] of [otp, "012345"].entries()) {
+    const payload = calls[index + 2]?.input;
+    assert(payload && typeof payload === "object" && "sessionHash" in payload);
+    const sessionHash = payload.sessionHash;
+    assert(typeof sessionHash === "string" && /^[a-f0-9]{64}$/.test(sessionHash));
+    assertEquals(payload, {
+      ...hashes,
+      codeHash: await hmacSha256Hex(secret, `store-account-code:${slug}:${email}:login:${code}`),
+      email,
+      sessionHash,
+    });
+  }
 });
 
 Deno.test("a receipt discloses no contact details, verification signs in and a separate claim requires the session", async () => {
@@ -126,11 +151,11 @@ Deno.test("a receipt discloses no contact details, verification signs in and a s
     "sendCode",
     "proof",
     "verifyCode",
-    "login",
   ]);
-  assertEquals(calls[2]?.input, calls[4]?.input);
+  const challenge = calls[2]?.input;
+  assert(challenge && typeof challenge === "object");
   const sessionHash = await sha256Hex(login.sessionToken);
-  assertEquals(calls.at(-1), { action: "login", input: { email, sessionHash } });
+  assertEquals(calls.at(-1), { action: "verifyCode", input: { ...challenge, email, sessionHash } });
   const auth = { ...proof, sessionToken: login.sessionToken };
   const result = await run("proof", auth);
   assert("customerName" in result && result.customerName === "Nombre de prueba");
@@ -173,7 +198,7 @@ Deno.test("verification is scoped to the original store, email, and proof or sig
   );
 });
 
-Deno.test("expired or claimed receipts stop sending and verification before the OTP or login RPC", async () => {
+Deno.test("expired or claimed receipts stop sending and verification before the OTP RPC", async () => {
   for (
     const data of [{ claimed: true, claimUntil: expiry }, {
       claimed: false,
@@ -197,12 +222,15 @@ Deno.test("sign-in fails closed on missing verification status or mismatched ide
   await assertRejects(() => run("verify", { email, code: "000000" }));
   assertEquals(calls.map((x) => x.action), ["verifyCode"]);
   replies.set("verifyCode", { allowed: true, verified: true });
-  replies.set("login", {
+  await assertRejects(() => run("verify", { email, code: "000000" }));
+  replies.set("verifyCode", {
+    allowed: true,
+    verified: true,
     profile: { ...profile, email: "another@example.com" },
     expiresAt: expiry,
   });
   await assertRejects(() => run("verify", { email, code: "000000" }));
-  assertEquals(calls.map((x) => x.action), ["verifyCode", "verifyCode", "login"]);
+  assertEquals(calls.map((x) => x.action), ["verifyCode", "verifyCode", "verifyCode"]);
 });
 
 Deno.test("only an authenticated session and the public projection are used for profiles, lists and history", async () => {
@@ -246,6 +274,167 @@ Deno.test("only an authenticated session and the public projection are used for 
   await run("logout", { sessionToken });
   assertEquals(calls.at(-1)?.input, { sessionHash });
   assert(!JSON.stringify(calls).includes(sessionToken));
+});
+
+Deno.test("replenishment does not accept buyer identity or expose private storage fields", async () => {
+  const { run, calls, replies } = fixture();
+  const sessionHash = await sha256Hex(sessionToken);
+  const response = {
+    currencyCode: "ARS",
+    locale: "es-AR",
+    items: [],
+    serverNow: expiry,
+    minimumOrderCents: 0,
+    stockCaps: [],
+    version: 0,
+    catalogRevision: 3,
+  };
+  replies.set("getList", {
+    ...response,
+    requestHash: "private",
+    sessionHash,
+    customerId: profile.id,
+  });
+  assertEquals(await run("getList", { sessionToken }), response);
+  assertEquals(calls.at(-1), { action: "getList", input: { cartProductIds: [], sessionHash } });
+  const review = { version: 0, subtotalCents: 14000, lines: [{ ...item, fromList: true }] };
+  await assertRejects(() => run("getList", { sessionToken, review }));
+  for (const reviewValid of [true, false]) {
+    const expected = { ...response, reviewValid };
+    replies.set("getList", { ...expected, customerId: profile.id });
+    assertEquals(await run("getList", { sessionToken, review }), expected);
+    assertEquals(calls.at(-1), {
+      action: "getList",
+      input: { cartProductIds: [], review, sessionHash },
+    });
+    assertEquals(await run("getList", { sessionToken }), response);
+  }
+  const stockCaps = [{ productId: item.productId, quantity: 0 }];
+  const saved = { ...response, version: 1, items: [snapshot], stockCaps };
+  replies.set("saveList", {
+    ...saved,
+    items: [{ ...snapshot, notes: "private" }],
+    stockCaps: [{ ...stockCaps[0], reserved: 1, supplierCost: 2 }],
+    requestId: actionId,
+  });
+  const input = {
+    cartProductIds: [item.productId],
+    version: 0,
+    requestId: actionId,
+    items: [item],
+  };
+  assertEquals(await run("saveList", { sessionToken, ...input }), saved);
+  assertEquals(calls.at(-1), { action: "saveList", input: { ...input, sessionHash } });
+  assert(!JSON.stringify(calls).includes(sessionToken));
+  replies.set("getList", {
+    ...response,
+    stockCaps: [{ productId: item.productId, quantity: 101 }],
+  });
+  await assertRejects(() => run("getList", { sessionToken }));
+  replies.set("getList", { ...response, catalogRevision: undefined });
+  await assertRejects(() => run("getList", { sessionToken }));
+});
+
+Deno.test("100 independent usual quantities and 25 cart IDs fit a list, not an order or habit", async () => {
+  const { run, replies } = fixture();
+  const ids = Array.from({ length: 125 }, () => crypto.randomUUID());
+  const options = Array.from({ length: 30 }, () => crypto.randomUUID());
+  const items = ids.slice(0, 100).map((productId) => ({
+    productId,
+    quantity: 100,
+    optionIds: options,
+  }));
+  const input = {
+    sessionToken,
+    version: 0,
+    requestId: actionId,
+    items,
+    cartProductIds: ids.slice(100),
+  };
+  const saved = {
+    currencyCode: "ARS",
+    locale: "es-AR",
+    items: items.map((line) => ({ ...line, name: "Reference", lineTotalCents: 3000 })),
+    serverNow: expiry,
+    minimumOrderCents: 0,
+    stockCaps: ids.map((productId) => ({ productId, quantity: 10 })),
+    version: 1,
+    catalogRevision: 9,
+  };
+  replies.set("saveList", saved);
+  assertEquals(await run("saveList", input), saved);
+  await assertRejects(
+    () => run("saveHabit", { ...draft, sessionToken, items }),
+    (error) => error instanceof ApiError && error.status === 422,
+  );
+  const cleared = { ...saved, version: 2, items: [], stockCaps: [] };
+  replies.set("saveList", cleared);
+  assertEquals(
+    await run("saveList", { sessionToken, version: 1, requestId: crypto.randomUUID(), items: [] }),
+    cleared,
+  );
+});
+
+Deno.test("invalid replenishment changes fail before the service boundary", async () => {
+  const { run, calls, messages } = fixture();
+  const fields = { sessionToken, version: 0, requestId: actionId, items: [item] };
+  const invalidRows = [
+    Array(101).fill(item),
+    [{ ...item, quantity: 0 }],
+    [{ ...item, quantity: 101 }],
+    [{ ...item, quantity: 2.5 }],
+    [{ ...item, notes: "private" }],
+    [{ ...item, optionIds: Array(31).fill(actionId) }],
+    [snapshot],
+    [item, item],
+    [{ ...item, optionIds: [actionId, profile.id] }, {
+      ...item,
+      optionIds: [profile.id, actionId.toUpperCase()],
+    }],
+  ];
+  const invalid = (error: unknown) => error instanceof ApiError && error.status === 422;
+  for (const items of invalidRows) {
+    await assertRejects(() => run("saveList", { ...fields, items }), invalid);
+  }
+  const line = { ...item, fromList: true };
+  const review = { version: 1, subtotalCents: 14000, lines: [line] };
+  for (
+    const overrides of [
+      { version: -1 },
+      { subtotalCents: -1 },
+      { subtotalCents: 1.5 },
+      { lines: [] },
+      { lines: Array(26).fill({ ...line, quantity: 1 }) },
+      { lines: [line, { ...line, quantity: 97, fromList: false }] },
+      { lines: [item] },
+      { lines: [{ ...line, fromList: false }] },
+      { lines: [{ ...line, optionIds: Array(31).fill(actionId) }] },
+      { lines: [{ ...line, notes: "private" }] },
+      { lines: [{ ...line, unitPriceCents: 1 }] },
+    ]
+  ) {
+    await assertRejects(
+      () => run("getList", { sessionToken, review: { ...review, ...overrides } }),
+      invalid,
+    );
+  }
+  for (
+    const overrides of [{ sessionToken: undefined }, { version: -1 }, { requestId: undefined }, {
+      customerId: profile.id,
+    }]
+  ) {
+    await assertRejects(() => run("saveList", { ...fields, ...overrides }), invalid);
+  }
+  for (
+    const request of [{}, { sessionToken, customerId: profile.id }, {
+      sessionToken,
+      cartProductIds: Array(26).fill(actionId),
+    }]
+  ) {
+    await assertRejects(() => run("getList", request), invalid);
+  }
+  assertEquals(calls, []);
+  assertEquals(messages, []);
 });
 
 Deno.test("internal actions, ambiguous access, editable prices, metadata and oversized lists fail before service calls", async () => {
@@ -299,7 +488,11 @@ Deno.test("account failures are actionable without leaking private database deta
       ["STORE_ACCOUNT_DISABLED", 403],
       ["STORE_ACCOUNT_INVALID", 422],
       ["STORE_HABIT_CONFLICT", 409],
+      ["STORE_HABIT_LIMIT", 422],
       ["STORE_HABIT_UNAVAILABLE", 404],
+      ["STORE_LIST_DISABLED", 403],
+      ["STORE_LIST_CONFLICT", 409],
+      ["STORE_LIST_UNAVAILABLE", 422],
       ["STORE_ORDER_UNAVAILABLE", 404],
     ] as const
   ) {

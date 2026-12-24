@@ -1,0 +1,53 @@
+.repl-start { max-width: 35rem; margin: 1.5rem auto; text-align: center; }
+.repl-start .repl-heading .repl-between { justify-content: center; }
+.repl-start .repl-message { margin: 1.25rem 0 .65rem; text-align: left; }
+.repl-sources { display: flex; flex-direction: column; gap: .65rem; }
+.repl-sources button, .repl-result {
+  padding: 1rem;
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: .9rem;
+  border: var(--repl-edge);
+  border-radius: var(--repl-radius);
+  background: var(--repl-paper);
+  color: var(--repl-accent);
+  text-align: left;
+  font-size: .95rem;
+  font-weight: 690;
+}
+.repl-sources button:hover, .repl-result:not(:disabled):hover { background: var(--repl-soft); }
+.repl-sources button small, .repl-result small { margin-top: .23rem; font-weight: 450; }
+.repl-sources button > svg:last-child, .repl-result > svg:last-child { margin-left: auto; }
+.repl-sources.is-compact { flex-flow: row wrap; gap: .5rem; margin-bottom: 1rem; }
+.repl-sources.is-compact > button {
+  width: auto;
+  font-size: .85rem;
+  gap: .4rem;
+  border-radius: var(--store-control-radius);
+  padding: .54rem .8rem;
+}
+.repl-sources.is-compact > button > svg:last-child { display: none; }
+.repl-sources.is-compact > button > svg { width: 17px; height: 17px; }
+.repl-editor section > h2 { margin: 1.4rem 0 .75rem; }
+.repl-editor .repl-edit-item { font-size: .89rem; padding-block-end: .62rem; }
+.repl-edit-item > .repl-between { margin-top: .4rem; }
+.repl-edit-item .repl-link { font-size: .83rem; }
+.repl-edit-item > .repl-between + .repl-between { border-top: var(--repl-edge); padding-top: .3rem; margin-top: .85rem; }
+.repl-result { border: 0; border-radius: .55rem; padding: .9rem .5rem; }
+.repl-picker li + li { border-top: var(--repl-edge); }
+.repl-picker .repl-choice { padding-block: .7rem; }
+.repl-picker .repl-search, .repl-picker .repl-source-picker > .repl-between { margin-block: .6rem; }
+.repl-picker .repl-search { background-color: var(--store-paper); }
+.repl-picker .repl-primary { margin-top: 1rem; }
+.repl-editor .repl-card.repl-picker { padding-block-start: .5rem; }
+@media (min-width: 43rem) {
+  .repl-edit-item { display: grid; gap: 1.1rem; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+  .repl-edit-item > .repl-between:first-of-type:not(:only-child) {
+    flex-direction: column;
+    margin-top: 0;
+    font-size: .81rem;
+    color: var(--repl-muted);
+  }
+  .repl-edit-item > .repl-between:last-child { grid-column: 1/-1; margin: 0; border-top: var(--repl-edge); }
+}

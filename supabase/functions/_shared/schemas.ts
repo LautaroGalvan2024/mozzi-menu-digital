@@ -421,16 +421,35 @@ function precheckArray(
   }
 }
 
+function precheckMerchandise(
+  items: unknown,
+  maximum: number,
+  path: PropertyKey[] = ["items"],
+): void {
+  precheckArray(items, path, maximum);
+  // Only inspect the bounded set of lines, never the contents of optionIds.
+  (items as unknown[]).forEach((item, index) => {
+    if (isRecord(item)) {
+      precheckArray(item.optionIds, [...path, index, "optionIds"], MAX_ORDER_OPTIONS);
+    }
+  });
+}
+
+export function precheckAccountCollections(input: unknown, listLimit: number): void {
+  if (!isRecord(input)) return;
+  precheckArray(input.cartProductIds, ["cartProductIds"], MAX_ORDER_ITEMS, true);
+  if ("items" in input) {
+    precheckMerchandise(input.items, input.action === "saveList" ? listLimit : MAX_ORDER_ITEMS);
+  }
+  if (isRecord(input.review)) {
+    precheckMerchandise(input.review.lines, MAX_ORDER_ITEMS, ["review", "lines"]);
+  }
+}
+
 function precheckCollections(schema: z.ZodTypeAny, input: unknown): void {
   if (!isRecord(input)) return; // Zod rejects a non-object root without traversing it.
   if (schema === createOrderSchema) {
-    precheckArray(input.items, ["items"], MAX_ORDER_ITEMS);
-    // Only inspect the bounded set of lines, never the contents of optionIds.
-    (input.items as unknown[]).forEach((item, index) => {
-      if (isRecord(item)) {
-        precheckArray(item.optionIds, ["items", index, "optionIds"], MAX_ORDER_OPTIONS);
-      }
-    });
+    precheckMerchandise(input.items, MAX_ORDER_ITEMS);
   } else if (schema === importProductsSchema) {
     // Check every top-level length before Zod can allocate per-row issues or
     // run transformations/graph validation on any of the import collections.

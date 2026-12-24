@@ -46,6 +46,12 @@ export async function fetchStoreAccountEnabled(slug: string) {
   return result.data === true
 }
 
+export async function fetchReplenishmentEnabled(slug: string) {
+  const result = await jsonRpc('get_store_replenishment_enabled', { p_restaurant_slug: slug })
+  if (result.error) throw new Error('No pudimos consultar la configuración de Mi lista.')
+  return result.data === true
+}
+
 async function jsonRpc(
   name: string,
   args: Record<string, unknown>,

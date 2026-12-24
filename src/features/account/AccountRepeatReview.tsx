@@ -4,6 +4,7 @@ import { commercePath } from '../../lib/commerce-channel'
 import { formatMoney } from '../../lib/money'
 import { calculateCartLinePricing, cartLineConfigurationKey } from '../../lib/quantity-pricing'
 import type { CartLine } from '../../types/domain'
+import { checkPendingAttempt, commitReviewedCart } from '../cart/reviewedCart'
 import { useCart } from '../cart/CartProvider'
 import { MAX_ORDER_LINES, MAX_ORDER_UNITS, orderLimitsText } from '../cart/cartOrderLimits'
 import { buildRepeatReview } from '../checkout/repeat-order'
@@ -13,6 +14,7 @@ import type { AccountRequest } from './api'
 export type RepeatTarget = { actionId: string } | { habitId: string }
 
 async function preview(request: AccountRequest, target: RepeatTarget, slug: string, basket: readonly CartLine[]) {
+  checkPendingAttempt(slug)
   if (basket.length > MAX_ORDER_LINES || basket.reduce((sum, line) => sum + line.quantity, 0) > MAX_ORDER_UNITS) {
     throw new Error(`Primero ajustá tu carrito. ${orderLimitsText}`)
   }
@@ -82,7 +84,12 @@ export function AccountRepeatReview({ slug, request, target, close }: {
         return
       }
       const lines = next.rows.map(({ line, inCart }) => inCart ? line : { ...line, key: crypto.randomUUID() })
-      if (!latest.replaceReviewedLines(lines)) {
+      const committed = await commitReviewedCart(slug, before, lines, () => {
+        const currentCart = current.current
+        return active.current && currentCart.channel === 'store' && currentCart.restaurantSlug === slug ? currentCart : null
+      })
+      if (!active.current) return
+      if (!committed) {
         setNotice('Cambió tu carrito en otra pestaña. Revisá la nueva combinación.')
         setRevision(value => value + 1)
         return
