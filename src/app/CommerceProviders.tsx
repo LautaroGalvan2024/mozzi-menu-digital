@@ -2,6 +2,7 @@ import { QueryClientProvider, useQueryClient } from '@tanstack/react-query'
 import { useEffect } from 'react'
 import { Outlet, useLocation, useParams } from 'react-router'
 import { CartProvider } from '../features/cart/CartProvider'
+import { StoreAccountProvider } from '../features/account/StoreAccount'
 import { SellerReferralBanner, SellerReferralProvider } from '../features/sellers/seller-referral'
 import type { CommerceChannel } from '../lib/commerce-channel'
 import { env } from '../lib/env'
@@ -38,13 +39,17 @@ function PublicCatalogPreloader() {
 }
 
 export function CommerceProviders() {
+  const { restaurantSlug } = useParams()
+  const store = useLocation().pathname.startsWith('/t/')
   return (
     <QueryClientProvider client={commerceQueryClient}>
       <CartProvider>
         <PublicCatalogPreloader />
         <SellerReferralProvider>
           <SellerReferralBanner />
-          <Outlet />
+          {store && restaurantSlug
+            ? <StoreAccountProvider key={restaurantSlug} slug={restaurantSlug}><Outlet /></StoreAccountProvider>
+            : <Outlet />}
         </SellerReferralProvider>
       </CartProvider>
     </QueryClientProvider>

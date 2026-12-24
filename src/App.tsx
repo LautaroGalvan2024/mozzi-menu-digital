@@ -85,6 +85,7 @@ const router = createBrowserRouter([
       { path: '/t/:restaurantSlug', lazy: async () => { const module = await import('./features/store/PublicStorePage'); return { Component: module.PublicStorePage } } },
       { path: '/t/:restaurantSlug/revista/:campaignSlug', lazy: async () => { const module = await import('./features/campaigns/PublicCampaignPage'); return { Component: module.PublicCampaignPage } } },
       { path: '/t/:restaurantSlug/producto/:productId', lazy: async () => { const module = await import('./features/store/PublicStorePage'); return { Component: module.PublicStorePage } } },
+      { path: '/t/:restaurantSlug/mis-pedidos', lazy: async () => { const module = await import('./features/account/AccountPage'); return { Component: module.AccountPage } } },
       { path: '/t/:restaurantSlug/carrito', lazy: async () => { const module = await import('./features/cart/CartPage'); return { Component: module.CartPage } } },
       { path: '/t/:restaurantSlug/checkout', lazy: async () => { const module = await import('./features/checkout/CheckoutPage'); return { Component: module.CheckoutPage } } },
       { path: '/t/:restaurantSlug/pedido-generado', lazy: async () => { const module = await import('./features/checkout/OrderGeneratedPage'); return { Component: module.OrderGeneratedPage } } },

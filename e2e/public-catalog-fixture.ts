@@ -75,6 +75,7 @@ export async function routePublicCatalog(
   _channel: 'menu' | 'store' = 'menu',
   getOfferOrder?: () => readonly string[],
 ) {
+  await page.route('**/rest/v1/rpc/get_store_account_enabled', route => json(route, false))
   await page.route('**/rest/v1/rpc/get_public_*', async (route) => {
     const name = new URL(route.request().url()).pathname.split('/').at(-1)
     const request = (route.request().postDataJSON() ?? {}) as JsonRecord

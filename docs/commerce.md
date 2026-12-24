@@ -12,6 +12,8 @@ Abrí **Filtros** para elegir una categoría, buscar variantes sin foto propia n
 
 Los filtros se combinan antes de dividir los resultados en páginas de 50 productos. Podés quitar cada filtro o elegir **Limpiar filtros**. **Actualizar precios** conserva la búsqueda y mantiene su propia selección para que revises el alcance antes de aplicar cambios.
 
+La cuenta de comprador es opcional y se habilita por comercio desde **Tienda online → Publicación y pedidos → Mis pedidos**. [Guardado, habituales, recompra y pruebas de salida](mis-pedidos/README.md).
+
 ## Cantidades y armado de pedidos de la tienda
 
 - En la ficha y, si el producto ya está en el carrito, en el catálogo, escribí directamente la cantidad o usá los botones. Se conserva el rango de 1 a 100 unidades por línea y la tienda sigue mostrando el cálculo de precios por cantidad.

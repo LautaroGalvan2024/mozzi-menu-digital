@@ -1,18 +1,28 @@
 import { createAdminClient } from "./clients.ts";
 import { getRateLimitSecret } from "./config.ts";
-import { hmacSha256Hex } from "./crypto.ts";
+import { hmacSha256Hex, sha256Hex } from "./crypto.ts";
 import { ApiError, databaseApiError } from "./errors.ts";
 import { assertOrderRateLimitAllowed } from "./rate-limit.ts";
 import { clientIp } from "./request-meta.ts";
 import { createOrderSchema, parseInput } from "./schemas.ts";
 import { verifyTurnstileIfEnabled } from "./turnstile.ts";
 
+// Both WhatsApp and online checkout consume this request. The database resolves
+// the session inside the creation transaction, never from a browser-supplied ID.
+export async function parseOrderRequest(payload: unknown) {
+  const { antiSpam, customerSessionToken, ...order } = parseInput(createOrderSchema, payload);
+  const business = customerSessionToken
+    ? { ...order, customerSessionHash: await sha256Hex(customerSessionToken) }
+    : order;
+  return { antiSpam, business };
+}
+
 export async function prepareOrder(
   payload: unknown,
   request: Request,
   mode: "online" | "whatsapp",
 ) {
-  const { antiSpam, ...business } = parseInput(createOrderSchema, payload);
+  const { antiSpam, business } = await parseOrderRequest(payload);
   if (mode === "online" && (business.channel !== "store" || business.checkoutMode !== "online")) {
     throw new ApiError(422, "CHECKOUT_MODE_INVALID", "Elegí el pago online de la tienda.");
   }

@@ -5,8 +5,9 @@ import { calculateQuantityPricing, effectiveQuantityPrices } from '../../lib/qua
 import { responsiveAssetUrls } from '../../lib/images/responsive'
 import type { CartLine, PublicProduct, PublicRestaurant } from '../../types/domain'
 import { cartProductName, variantLabel } from '../../lib/catalog-presentation'
+import { StoreQuantityInput } from '../store/StoreQuantityInput'
 
-type ProductDialogProps = { product: PublicProduct; variants?: PublicProduct[]; restaurant: PublicRestaurant; now?: Date; onClose: () => void; onAdd: (line: CartLine) => void; initialLine?: CartLine }
+type ProductDialogProps = { product: PublicProduct; variants?: PublicProduct[]; restaurant: PublicRestaurant; now?: Date; onClose: () => void; onAdd: (line: CartLine) => void; initialLine?: CartLine; forHabitual?: boolean }
 type ProductDraft = { quantity: number; notes: string; setQuantity: Dispatch<SetStateAction<number>>; setNotes: Dispatch<SetStateAction<string>> }
 
 export function ProductDialog(props: ProductDialogProps) {
@@ -18,7 +19,7 @@ export function ProductDialog(props: ProductDialogProps) {
   return <ProductConfiguration key={selected.id} {...props} product={selected} variants={variants} onVariantChange={setSelectedId} quantity={quantity} setQuantity={setQuantity} notes={notes} setNotes={setNotes} />
 }
 
-function ProductConfiguration({ product, variants, onVariantChange, restaurant, now, onClose, onAdd, initialLine, quantity, setQuantity, notes, setNotes }: ProductDialogProps & ProductDraft & { variants: PublicProduct[]; onVariantChange: (id: string) => void }) {
+function ProductConfiguration({ product, variants, onVariantChange, restaurant, now, onClose, onAdd, initialLine, quantity, setQuantity, notes, setNotes, forHabitual }: ProductDialogProps & ProductDraft & { variants: PublicProduct[]; onVariantChange: (id: string) => void }) {
   const dialogRef = useRef<HTMLDialogElement>(null)
   const [selections, setSelections] = useState<Record<string, string[]>>(() => Object.fromEntries(product.optionGroups.map(group => [group.id, group.options.filter(option => initialLine?.selectedOptions.some(selected => selected.id === option.id)).map(option => option.id)])))
   const [removedOptions, setRemovedOptions] = useState<Set<string>>(new Set())
@@ -67,7 +68,7 @@ function ProductConfiguration({ product, variants, onVariantChange, restaurant, 
   }
 
   function add() {
-    if (!product.available) { setError('Este producto ya no está disponible.'); return }
+    if (!forHabitual && !product.available) { setError('Este producto ya no está disponible.'); return }
     if (unavailableSelections.length) { setError('Revisá y quitá explícitamente las opciones que ya no están disponibles.'); return }
     if (selectedOptions.length > 30) {
       setError('El producto admite hasta 30 opciones seleccionadas.')
@@ -75,8 +76,9 @@ function ProductConfiguration({ product, variants, onVariantChange, restaurant, 
     }
     for (const group of product.optionGroups) {
       const selectedCount = selections[group.id]?.length ?? 0
-      if (selectedCount < group.minSelect || selectedCount > group.maxSelect) {
-        setError(`${group.name}: elegí entre ${group.minSelect} y ${group.maxSelect}.`)
+      const minimum = forHabitual && group.required ? Math.max(1, group.minSelect) : group.minSelect
+      if (selectedCount < minimum || selectedCount > group.maxSelect) {
+        setError(`${group.name}: elegí entre ${minimum} y ${group.maxSelect}.`)
         return
       }
     }
@@ -174,10 +176,10 @@ function ProductConfiguration({ product, variants, onVariantChange, restaurant, 
                   </div>
                 </fieldset>
               ))}
-              <label className="field">
+              {forHabitual ? (!product.available && <p className="text-sm text-amber-800">Sin disponibilidad hoy. Podés guardarlo para otra compra.</p>) : <label className="field">
                 <span>Observaciones para este producto</span>
                 <textarea maxLength={300} rows={3} value={notes} onChange={(event) => setNotes(event.target.value)} placeholder={restaurant.channel === 'store' ? 'Información adicional para el comercio' : 'Ej.: sin cebolla'} />
-              </label>
+              </label>}
               {error ? <p className="form-error" role="alert">{error}</p> : null}
             </div>
           </div>
@@ -188,11 +190,12 @@ function ProductConfiguration({ product, variants, onVariantChange, restaurant, 
         >
           <div className="flex shrink-0 items-center overflow-hidden rounded-xl border border-stone-300 bg-white">
             <button type="button" className="quantity-button" aria-label="Restar uno" onClick={() => setQuantity((value) => Math.max(1, value - 1))}><Minus aria-hidden /></button>
-            <span className="w-8 text-center font-bold text-stone-950 sm:w-10" aria-live="polite">{quantity}</span>
-            <button type="button" className="quantity-button" aria-label="Sumar uno" onClick={() => setQuantity((value) => Math.min(initialLine || product.quantityThreshold ? 100 : 20, value + 1))}><Plus aria-hidden /></button>
+            {forHabitual ? <StoreQuantityInput label={`Cantidad de ${product.name}`} quantity={quantity} onQuantityChange={setQuantity} />
+              : <span className="w-8 text-center font-bold text-stone-950 sm:w-10" aria-live="polite">{quantity}</span>}
+            <button type="button" className="quantity-button" aria-label="Sumar uno" onClick={() => setQuantity((value) => Math.min(forHabitual || initialLine || product.quantityThreshold ? 100 : 20, value + 1))}><Plus aria-hidden /></button>
           </div>
-          <button type="button" disabled={!product.available} className="button-primary min-w-0 flex-1 px-3 text-xs sm:px-4 sm:text-sm" onClick={add}>
-            <span className="truncate">{initialLine ? 'Guardar cambios' : 'Agregar'} · {formatMoney(pricing.totalCents, restaurant.currencyCode, restaurant.locale)}</span>
+          <button type="button" disabled={!forHabitual && !product.available} className="button-primary min-w-0 flex-1 px-3 text-xs sm:px-4 sm:text-sm" onClick={add}>
+            <span className={forHabitual ? 'leading-snug' : 'truncate'}>{initialLine ? 'Guardar cambios' : forHabitual ? 'Agregar al habitual' : 'Agregar'} · {formatMoney(pricing.totalCents, restaurant.currencyCode, restaurant.locale)}</span>
           </button>
         </div>
       </div>

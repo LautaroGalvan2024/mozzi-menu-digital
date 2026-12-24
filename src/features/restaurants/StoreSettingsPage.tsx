@@ -10,6 +10,7 @@ import { SectionNavigation } from '../../components/SectionNavigation'
 import { invalidateCatalogQueries } from '../../lib/catalog-cache'
 import { queryKeys } from '../../lib/queryKeys'
 import { supabase } from '../../lib/supabase/client'
+import { StoreAccountSettings } from './StoreAccountSettings'
 import { PublicChannelsCard } from './PublicChannelsCard'
 import { useRestaurantScope } from './RestaurantScope'
 import { useRestaurant } from './useRestaurant'
@@ -24,10 +25,10 @@ const storeSections = [
 
 export function StoreSettingsPage() {
   const { selected } = useRestaurantScope()
-  return <StoreSettings key={selected?.id ?? 'none'} restaurantId={selected?.id} />
+  return <StoreSettings key={selected?.id ?? 'none'} restaurantId={selected?.id} canManageAccounts={selected?.role === 'restaurant_admin'} />
 }
 
-function StoreSettings({ restaurantId }: { restaurantId: string | undefined }) {
+function StoreSettings({ restaurantId, canManageAccounts }: { restaurantId: string | undefined; canManageAccounts: boolean }) {
   const restaurant = useRestaurant(restaurantId)
   const cache = useQueryClient()
   const [form, setForm] = useState<StoreForm | null>(null)
@@ -116,6 +117,7 @@ function StoreSettings({ restaurantId }: { restaurantId: string | undefined }) {
       </fieldset>
       <div className="settings-save-bar"><p className="settings-help">Guarda la publicación y las opciones de compra de la tienda.</p><button className="button-primary" type="submit" disabled={saving} aria-busy={saving}>{saving ? 'Guardando…' : current.published && !r.store_enabled ? 'Guardar y publicar tienda' : 'Guardar cambios'}</button></div>
     </form>
+    {section === 'orders' && canManageAccounts && r.store_enabled && <StoreAccountSettings key={r.slug} slug={r.slug} />}
     <div id="store-settings-links" hidden={section !== 'links'} className="settings-panel">
       <PublicChannelsCard slug={r.slug} menuEnabled={r.public_menu_enabled} storeEnabled={r.store_enabled} canConfigure={false} />
     </div>

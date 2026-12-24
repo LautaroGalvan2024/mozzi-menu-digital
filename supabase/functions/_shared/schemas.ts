@@ -12,7 +12,7 @@ import {
 const uuid = z.string().uuid();
 const cents = z.number().int().min(0).max(1_000_000_000_000);
 const sortOrder = z.number().int().min(-100_000).max(100_000);
-const MAX_ORDER_ITEMS = 25;
+export const MAX_ORDER_ITEMS = 25;
 const MAX_ORDER_OPTIONS = 30;
 const MAX_IMPORT_PRODUCTS = 500;
 const MAX_IMPORT_GROUPS = 2_500;
@@ -36,7 +36,7 @@ function validCurrency(value: string): boolean {
   }
 }
 
-function singleLine(max: number, min = 1) {
+export function singleLine(max: number, min = 1) {
   return z.string().max(max).transform(normalizeSingleLine).refine(
     (value) => value.length >= min,
     `Debe contener al menos ${min} caracteres.`,
@@ -51,7 +51,7 @@ function optionalMultiline(max: number) {
   return z.string().max(max).transform(normalizeMultiline).optional();
 }
 
-const phone = z.string().min(8).max(40).refine(
+export const phone = z.string().min(8).max(40).refine(
   (value) => tryNormalizePhone(value) !== null,
   "El teléfono debe incluir código de país y área.",
 ).transform(normalizePhone);
@@ -108,7 +108,7 @@ export const inviteRestaurantUserSchema = z.object({
   }).strict(),
 );
 
-const orderItemSchema = z.object({
+export const orderItemSchema = z.object({
   productId: uuid,
   quantity: z.number().int().min(1).max(100),
   notes: optionalMultiline(500),
@@ -153,7 +153,10 @@ const fulfillmentSchema = z.object({
   }
 });
 
+export const storeToken = z.string().length(43).regex(/^[A-Za-z0-9_-]+$/);
+
 export const createOrderSchema = z.object({
+  customerSessionToken: storeToken.optional(),
   sellerId: uuid.optional(),
   channel: z.enum(["menu", "store"]).optional(),
   checkoutMode: z.enum(["whatsapp", "online"]).optional(),
@@ -175,6 +178,9 @@ export const createOrderSchema = z.object({
 }).strict().refine(
   (value) => value.items.reduce((total, item) => total + item.quantity, 0) <= 100,
   { path: ["items"], message: "La cantidad total de unidades es demasiado grande." },
+).refine(
+  (value) => !value.customerSessionToken || value.channel === "store",
+  { path: ["channel"], message: "La cuenta de cliente solo se usa en la tienda." },
 );
 
 export const registerWhatsappOpenedSchema = z.object({
