@@ -40,6 +40,18 @@ export class PublicCatalogCategoryInvalidError extends Error {
   }
 }
 
+export async function fetchStoreAccountEnabled(slug: string) {
+  const result = await jsonRpc('get_store_account_enabled', { p_restaurant_slug: slug })
+  if (result.error) throw new Error('No pudimos consultar la configuración de Mis pedidos.')
+  return result.data === true
+}
+
+export async function fetchReplenishmentEnabled(slug: string) {
+  const result = await jsonRpc('get_store_replenishment_enabled', { p_restaurant_slug: slug })
+  if (result.error) throw new Error('No pudimos consultar la configuración de Mi lista.')
+  return result.data === true
+}
+
 async function jsonRpc(
   name: string,
   args: Record<string, unknown>,

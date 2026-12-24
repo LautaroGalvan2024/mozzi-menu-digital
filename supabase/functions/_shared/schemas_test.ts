@@ -1,4 +1,6 @@
 import { ApiError } from "./errors.ts";
+import { sha256Hex } from "./crypto.ts";
+import { parseOrderRequest } from "./prepare-order.ts";
 import {
   createOrderSchema,
   createRestaurantSchema,
@@ -88,6 +90,24 @@ Deno.test("order validation normalizes public input and rejects unknown fields",
   await assertRejects(
     () => parseInput(createOrderSchema, { ...validOrder, clientTotalCents: 1 }),
     (error) => error instanceof ApiError && error.code === "VALIDATION_ERROR",
+  );
+});
+
+Deno.test("checkout forwards only the hash of a store session and leaves guest requests intact", async () => {
+  const token = "c".repeat(43);
+  const customerSessionHash = await sha256Hex(token);
+  for (const checkoutMode of ["online", "whatsapp"]) {
+    const guest = { ...validOrder, checkoutMode, channel: "store" };
+    const { antiSpam, ...business } = parseInput(createOrderSchema, guest);
+    assertEquals(await parseOrderRequest(guest), { antiSpam, business });
+    const linked = await parseOrderRequest({ ...guest, customerSessionToken: token });
+    assertEquals(linked, { antiSpam, business: { ...business, customerSessionHash } });
+    await assertRejects(() => parseOrderRequest({ ...guest, customerSessionHash }));
+    await assertRejects(() => parseOrderRequest({ ...guest, customerSessionToken: "" }));
+  }
+  await assertRejects(() => parseOrderRequest({ ...validOrder, customerSessionToken: token }));
+  await assertRejects(() =>
+    parseOrderRequest({ ...validOrder, channel: "menu", customerSessionToken: token })
   );
 });
 

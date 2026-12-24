@@ -105,6 +105,10 @@ verify_jwt = false
 [functions.recover-order]
 verify_jwt = false
 
+# Public email verification and an opaque, store-scoped shopper session.
+[functions.store-account]
+verify_jwt = false
+
 [functions.create-restaurant]
 verify_jwt = false
 

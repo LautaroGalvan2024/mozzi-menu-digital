@@ -90,6 +90,8 @@ async function mockCatalog(page: Page) {
       body = { items: [], serverNow: new Date().toISOString(), validUntil: null }
     } else if (path === '/rest/v1/rpc/get_public_menu') {
       body = { ...commonMeta, categories: [{ ...category, products }] }
+    } else if (path === '/rest/v1/rpc/get_store_account_enabled') {
+      body = false
     } else if (path === '/rest/v1/rpc/get_public_catalog_meta') {
       body = { ...commonMeta, revision: 1 }
     } else if (path === '/rest/v1/rpc/get_public_catalog_revision') {

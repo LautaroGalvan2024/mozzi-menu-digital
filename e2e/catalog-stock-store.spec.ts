@@ -40,6 +40,8 @@ async function adminFixture(page: Page, stockReady = true, role: 'restaurant_adm
     localStorage.setItem('mozzi:selected-restaurant', selected)
   }, { session: { access_token: accessToken, refresh_token: 'synthetic-e2e-refresh', expires_in: 3600, expires_at: expiresAt, token_type: 'bearer', user }, selected: restaurantId })
   await page.routeWebSocket('wss://e2e.invalid/**', socket => socket.close())
+  let accountEnabled = false
+  let listEnabled = false
   const unexpected: string[] = []
   const productSaves: Record<string, unknown>[] = []
   const familySaves: Record<string, unknown>[] = []
@@ -55,6 +57,25 @@ async function adminFixture(page: Page, stockReady = true, role: 'restaurant_adm
     else if (request.method() === 'GET' && path === '/rest/v1/restaurant_members') body = [{ id: '46000000-0000-4000-8000-000000000001', restaurant_id: restaurantId, role, status: 'active', restaurants: restaurant }]
     else if (request.method() === 'POST' && path === '/rest/v1/rpc/get_actor_authorization') body = { userId, isSuperAdmin: false, aal: 'aal1', memberships: [{ restaurantId, role, status: 'active' }] }
     else if (request.method() === 'POST' && path === '/rest/v1/rpc/get_stage_one_features') body = disabledStageOneFeatures
+    else if (request.method() === 'POST' && path === '/rest/v1/rpc/get_store_account_enabled') {
+      expect(request.postDataJSON()).toEqual({ p_restaurant_slug: restaurant.slug })
+      body = accountEnabled
+    } else if (request.method() === 'POST' && path === '/rest/v1/rpc/set_store_account_enabled') {
+      expect(role).toBe('restaurant_admin')
+      expect(request.postDataJSON()).toEqual({ p_restaurant_slug: restaurant.slug, p_enabled: !accountEnabled })
+      accountEnabled = !accountEnabled
+      if (!accountEnabled) listEnabled = false
+      body = accountEnabled
+    } else if (request.method() === 'POST' && path === '/rest/v1/rpc/get_store_replenishment_enabled') {
+      expect(request.postDataJSON()).toEqual({ p_restaurant_slug: restaurant.slug })
+      body = accountEnabled && listEnabled
+    } else if (request.method() === 'POST' && path === '/rest/v1/rpc/set_store_replenishment_enabled') {
+      expect(role).toBe('restaurant_admin')
+      expect(accountEnabled).toBe(true)
+      expect(request.postDataJSON()).toEqual({ p_restaurant_slug: restaurant.slug, p_enabled: !listEnabled })
+      listEnabled = !listEnabled
+      body = listEnabled
+    }
     else if (request.method() === 'POST' && path === '/rest/v1/rpc/get_order_metrics') body = {
       generated: 8, whatsappOpened: 4, accepted: 5, completed: 3, cancelled: 1, expired: 0,
       corrected: 1, returned: 1, acceptedAmountCents: '1250000', completedAmountCents: '1000000',
@@ -338,6 +359,18 @@ test.describe('catalog stock and store setup', () => {
     await page.getByRole('button', { name: 'Guardar y publicar tienda' }).click()
     await expect(page.getByRole('status')).toContainText('Tu tienda está publicada')
     expect(requests.storeSaves[0]).toMatchObject({ store_enabled: true, store_checkout_whatsapp_enabled: true, store_checkout_online_enabled: false })
+    const account = page.getByRole('region', { name: 'Mis pedidos' })
+    await account.getByRole('button', { name: 'Habilitar Mis pedidos', exact: true }).click()
+    await expect(account.getByText('Habilitado', { exact: true })).toBeVisible()
+    const list = page.getByRole('region', { name: 'Mi lista de reposición' })
+    for (const enable of [true, false, true]) {
+      await list.getByRole('button', { name: (enable ? 'Habilitar' : 'Deshabilitar') + ' Mi lista de reposición', exact: true }).click()
+      await expect(list.getByText(enable ? 'Habilitado' : 'Deshabilitado', { exact: true })).toBeVisible()
+    }
+    await account.getByRole('button', { name: 'Deshabilitar Mis pedidos', exact: true }).click()
+    await expect(account.getByText('Deshabilitado', { exact: true })).toBeVisible()
+    await expect(list.getByText(/Primero habilitá Mis pedidos/)).toBeVisible()
+    expect(requests.storeSaves).toHaveLength(1)
     expect(requests.unexpected).toEqual([])
   })
 })

@@ -1,4 +1,5 @@
 import { ArrowLeft, ArrowUpRight, CheckCircle2, Clock3, ExternalLink, LoaderCircle, PackageCheck, RefreshCw, ShieldAlert, Undo2, XCircle, type LucideIcon } from 'lucide-react'
+import { SaveOrder } from '../account/SaveOrder'
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router'
 import { commercePath } from '../../lib/commerce-channel'
@@ -172,6 +173,7 @@ function PaymentConfirmation({ slug, requestedOrder }: { slug: string; requested
         {!reference ? <div className="mt-6"><ErrorPanel title="Acceso no disponible">La consulta temporal venció o pertenece a otro dispositivo. Consultá al comercio antes de repetir la compra.</ErrorPanel></div> : null}
         {error ? <div className="mt-5"><ErrorPanel title="No pudimos actualizar el estado">{error} {result ? 'El resumen muestra la última información disponible.' : ''}</ErrorPanel></div> : null}
         {canPay ? <div className="mt-6"><a className="button-primary min-h-12 w-full" href={result.payment.checkoutUrl!}><ExternalLink className="h-5 w-5" aria-hidden />Continuar en Mercado Pago</a><p className="mt-2 text-center text-xs leading-5 text-stone-500">Sólo si todavía no completaste el pago.</p></div> : null}
+        {reference && result && <SaveOrder actionId={reference.actionId} recoveryToken={reference.token} />}
         {reference ? <button className="button-secondary mt-4 min-h-12 w-full" disabled={busy} onClick={() => void refresh()}><RefreshCw className={`h-4 w-4 ${busy ? 'animate-spin' : ''}`} aria-hidden />{busy ? 'Consultando…' : 'Actualizar estado'}</button> : null}
         <Link className="mx-auto mt-6 flex min-h-11 w-fit items-center justify-center gap-2 text-sm font-semibold text-stone-600 underline underline-offset-4" to={commercePath(slug, 'store')}><ArrowLeft className="h-4 w-4" aria-hidden />Volver a la tienda</Link>
       </div>

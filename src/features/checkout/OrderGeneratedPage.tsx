@@ -1,3 +1,4 @@
+import { SaveOrder } from '../account/SaveOrder'
 import { commercePath, useCommerceChannel, type CommerceChannel } from '../../lib/commerce-channel'
 import { CheckCircle2, Clipboard, ExternalLink } from 'lucide-react'
 import { QueryClientContext } from '@tanstack/react-query'
@@ -159,6 +160,7 @@ function OrderConfirmation({ slug, channel }: { slug: string; channel: CommerceC
       {openingError ? <p className="form-error" role="alert">No pudimos abrir WhatsApp. Podés reintentar, usar WhatsApp Web o copiar el mensaje.</p> : null}</div>
     </>}
     <div className="mt-5 grid gap-3">
+      {channel === 'store' && orderResult.recoveryToken && <SaveOrder actionId={orderResult.order.actionId} recoveryToken={orderResult.recoveryToken} />}
       {queryClient && channel === 'store' && orderResult.recoveryToken && orderResult.recoveryExpiresAt ? (
         <Suspense fallback={null}>
           <RepeatOrderPanel key={orderResult.order.actionId} slug={slug} access={{

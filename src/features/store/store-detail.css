@@ -234,6 +234,18 @@
   width: 44px;
 }
 .store-quantity button:hover { background: #f3f4f6; }
+.store-save-list {
+  display: inline-flex;
+  min-height: 2.75rem;
+  align-items: center;
+  gap: .45rem;
+  margin-top: .55rem;
+  color: var(--commerce-action);
+  font-size: .875rem;
+  font-weight: 680;
+  text-underline-offset: .2em;
+}
+.store-save-list:hover { text-decoration: underline; }
 .store-add-primary strong { font-size: .8rem; font-weight: 700; white-space: nowrap; }
 .store-add-primary:disabled { border-color: var(--store-border); background: #e9edf1; color: #465364; }
 .store-detail-delivery {

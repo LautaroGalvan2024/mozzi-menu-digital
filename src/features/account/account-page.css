@@ -1,0 +1,26 @@
+.buyer-list { min-height: 100dvh; }
+.buyer-list-heading, .buyer-list-identity, .buyer-links, .buyer-links a {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+}
+.buyer-list-heading, .buyer-list .buyer-links { max-width: 70rem; margin-inline: auto; }
+.buyer-list-heading { justify-content: space-between; }
+.buyer-list-heading button { flex-shrink: 0; min-height: 44px; font-size: .875rem; font-weight: 600; cursor: pointer; }
+.buyer-list-identity { min-height: 44px; font-weight: 750; overflow-wrap: anywhere; }
+.buyer-list-identity img { width: 44px; height: 44px; object-fit: contain; border-radius: .75rem; background: white; }
+.buyer-links { flex-wrap: wrap; gap: .15rem 1.25rem; margin-bottom: 1rem; }
+.buyer-links > :first-child { margin-right: auto; }
+.buyer-links a { min-height: 44px; font-size: .875rem; font-weight: 600; }
+.buyer-list-heading button:is(:hover,:focus-visible), .buyer-links a:is(:hover,:focus-visible) { text-decoration: underline; text-underline-offset: .25em; }
+.buyer-list .buyer-access { color-scheme: light; color: #151b26; background: white; border-radius: var(--store-radius); }
+.buyer-list .buyer-access .button-primary { background: var(--commerce-action); color: white; }
+.buyer-list .buyer-access a { color: var(--commerce-action); }
+@media (prefers-color-scheme: dark) {
+  .buyer-list-heading, .buyer-list .buyer-links { color: var(--commerce-highlight); }
+}
+@media (max-width: 36rem) {
+  .buyer-links { justify-content: space-between; gap: 0 .375rem; }
+  .buyer-links > :first-child { margin-right: 0; }
+  .buyer-list .buyer-links a { font-size: .8125rem; gap: .25rem; }
+}
