@@ -77,6 +77,25 @@ describe('Mi lista de reposición', () => {
     expect(JSON.parse(localStorage.getItem(basket)!)).toMatchObject([{ productId: id(1), quantity: 7 }])
   })
 
+  it('shows a combined six-unit quote without applying a six-unit tier across two notes', async () => {
+    const line = { ...cartLine(1, 4), notes: 'En bolsa aparte' }
+    localStorage.setItem(basket, JSON.stringify([line]))
+    mocks.load.mockResolvedValue(snapshot([{ ...item(1, 6), lineTotalCents: 4200 }], [
+      product(1, { quantityThreshold: { minimumQuantity: 6, unitPriceCents: 700 } }),
+    ]))
+    const user = mount()
+    await user.click(await screen.findByLabelText('Elegir Producto 1'))
+    expect(screen.getByText('4 en carrito · sumás 2')).toBeVisible()
+    expect(screen.queryByText(/Desde 6 unidades/)).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Revisar carrito' }))
+    expect(await screen.findByText('4 en carrito + 2 = 6')).toBeVisible()
+    expect(screen.getByText(/Ahora · 6 por .*60,00/)).toBeVisible()
+    expect(screen.getByText(/Las ofertas se calculan por renglón/)).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Agregar 2 unidades al carrito' }))
+    expect(await screen.findByText('Carrito en revisión')).toBeVisible()
+    expect(JSON.parse(localStorage.getItem(basket)!)).toMatchObject([line, { quantity: 2, notes: '' }])
+  })
+
   it('filters by code and accent, selects only eligible visible rows and never splits orders over the limit', async () => {
     const numbers = Array.from({ length: 80 }, (_, i) => i + 1)
     mocks.load.mockResolvedValue(snapshot(numbers.map(n => item(n)), numbers.map(n => product(n, {

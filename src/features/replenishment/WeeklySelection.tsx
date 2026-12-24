@@ -1,7 +1,7 @@
 import { AlertCircle, ArrowRight, ChevronDown, Pencil } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { MAX_ORDER_LINES, MAX_ORDER_UNITS } from '../cart/cartOrderLimits'
-import { byCategory, difference, ListHeading, listMoney, ListQuantity, ListSearch, ProductIdentity, type ListState } from './ListControls'
+import { byCategory, difference, ListHeading, listMoney, ListQuantity, ListSearch, PricingDetail, ProductIdentity, type ListState } from './ListControls'
 import type { ListRow } from './plan'
 
 type Filter = 'all' | 'picked' | 'changes' | 'new'
@@ -37,8 +37,8 @@ function SelectionRow({ row, checked, money, setTarget, alternatives }: {
       <ProductIdentity name={name} product={product} options={row.optionNames}>
         {issue ? <small className="repl-warning">{issue}</small>
           : <>
-            {total !== null && <span className="repl-price">{target} por {money(total)}</span>}
-            {row.offer && <small className="repl-offer">{row.offer}</small>}
+            {total !== null && <span className="repl-price">{Math.max(target, inCart)} por {money(total)}</span>}
+            <PricingDetail row={row} />
             {row.priceChanged && <small>Al guardar, {item.quantity} por {money(row.previousTotal)}</small>}
           </>}
       </ProductIdentity>
@@ -88,10 +88,10 @@ function FilterBar({ list, filter, category, choose, chooseCategory }: {
 }
 
 function Limits({ list, showNew }: { list: ListState; showNew: () => void }) {
-  const { plan, rows, selection } = list
+  const { plan, rows } = list
   const excessLines = plan.lineCount - MAX_ORDER_LINES
   const excessUnits = plan.totalUnits - MAX_ORDER_UNITS
-  const newLines = rows.filter(row => selection[row.key] && !row.inCart && row.added > 0).length
+  const newLines = rows.filter(row => row.addsLine).length
   return <div className="repl-message is-warning">
     <strong>Ajustá tu selección</strong>
     <p role="status">{excessLines > 0 ? `Te pasás por ${excessLines} ${excessLines === 1 ? 'renglón' : 'renglones'}.` : ''}
@@ -121,7 +121,7 @@ export function WeeklySelection({ list, edit, preview }: Props) {
     return byCategory(rows.filter(row => {
       if (currentCategory && row.category?.id !== currentCategory) return false
       if (filter === 'picked' && !selection[row.key]) return false
-      if (filter === 'new' && (!selection[row.key] || row.inCart || !row.added)) return false
+      if (filter === 'new' && !row.addsLine) return false
       if (filter === 'changes' && !changed(row)) return false
       const text = normalize([row.name, row.product?.code, row.category?.name, ...row.optionNames].join(' '))
       return tokens.every(token => text.includes(token))

@@ -21,6 +21,50 @@ describe('weekly replenishment', () => {
     } else expect(reviewedLines(plan)).toEqual([])
   })
 
+  it('counts noted units toward the target without pooling their tier prices', () => {
+    const sku = product(1, { quantityThreshold: { minimumQuantity: 6, unitPriceCents: 700 } })
+    const list = snapshot([{ ...item(1, 6), lineTotalCents: 4200 }], [sku], stock(6))
+    const noted = { ...cartLine(1, 4), notes: 'Entregar separado' }
+    const plan = buildListPlan(list, [noted], target(6))
+    expect(plan).toMatchObject({ addedUnits: 2, totalUnits: 6, lineCount: 2, subtotal: 6000, cartSubtotal: 4000, blocked: false })
+    expect(plan.rows[0]).toMatchObject({
+      inCart: 4, hasNotes: true, addsLine: true, added: 2, total: 6000, delta: 2000, offer: null, priceChanged: false,
+    })
+    const applied = reviewedLines(plan)
+    expect(applied[0]).toMatchObject(noted)
+    expect(applied[1]).toMatchObject({ notes: '', quantity: 2, key: expect.stringMatching(/^[0-9a-f-]{36}$/) })
+    expect(buildListPlan(list, applied, target(6)).addedUnits).toBe(0)
+  })
+
+  it('extends only the plain line and reprices its existing units when that line reaches a tier', () => {
+    const sku = product(1, { quantityThreshold: { minimumQuantity: 6, unitPriceCents: 700 } })
+    const basket = [
+      { ...cartLine(1, 1), key: id(80), notes: 'Frío' }, cartLine(1, 4),
+      { ...cartLine(1, 1), key: id(81), notes: 'Al natural' },
+    ]
+    const plan = buildListPlan(snapshot([item(1, 8)], [sku]), basket, target(8))
+    expect(plan).toMatchObject({ addedUnits: 2, lineCount: 3, subtotal: 6200, cartSubtotal: 6000 })
+    expect(plan.rows[0]).toMatchObject({ inCart: 6, addsLine: false, total: 6200, delta: 200 })
+    expect(reviewedLines(plan)).toMatchObject([basket[0], { ...basket[1], quantity: 6 }, basket[2]])
+  })
+
+  it('retains eight annotated units for a target of six, without a zero-quantity new line', () => {
+    const basket = [{ ...cartLine(1, 8), notes: 'Frío' }]
+    const plan = buildListPlan(snapshot(), basket, target(6))
+    expect(plan).toMatchObject({ addedUnits: 0, lineCount: 1, subtotal: 8000 })
+    expect(plan.rows[0]).toMatchObject({ inCart: 8, addsLine: false, delta: 0, total: 8000 })
+    expect(plan.lines).toMatchObject(basket)
+    expect(reviewedLines(plan)).toEqual([])
+  })
+
+  it('counts the unannotated addition as a new line at the order limit', () => {
+    const basket = Array.from({ length: 25 }, (_, n) => ({ ...cartLine(1), notes: String(n), key: id(600 + n) }))
+    const plan = buildListPlan(snapshot(), basket, target(26))
+    expect(plan).toMatchObject({ addedUnits: 1, totalUnits: 26, lineCount: 26, blocked: true })
+    expect(plan.rows[0]?.addsLine).toBe(true)
+    expect(reviewedLines(plan)).toEqual([])
+  })
+
   it('keeps variants and notes separate and shares inventory across options of one SKU', () => {
     const envase = id(50)
     const family = { id: id(51), name: 'Jugo', description: '', imagePath: null, axes: ['Sabor'] }
@@ -30,16 +74,17 @@ describe('weekly replenishment', () => {
         options: [{ id: envase, name: 'Vidrio', sortOrder: 1, priceDeltaCents: 100 }] }],
     })
     const water = product(2, { family, variantAttributes: { Sabor: 'Pera' } })
-    const glass = item(1, 3, [envase])
+    const glass = item(1, 5, [envase])
     const list = snapshot([item(1, 6), glass], [juice, water], stock(10))
     const lines = [cartLine(1, 2), { ...cartLine(1, 2), key: id(300), notes: 'En otra bolsa' }, cartLine(2, 10)]
-    const tooMany = buildListPlan(list, lines, { ...target(6), [listItemKey(glass)]: 3 })
+    const tooMany = buildListPlan(list, lines, { ...target(6), [listItemKey(glass)]: 5 })
     expect(tooMany.blocked).toBe(true)
     expect(tooMany.issues.join(' ')).toContain('11 unidades')
     expect(reviewedLines(tooMany)).toEqual([])
-    const plan = buildListPlan(list, lines, { ...target(6), [listItemKey(glass)]: 2 })
-    expect(plan).toMatchObject({ blocked: false, lineCount: 4, totalUnits: 20, subtotal: 20200 })
-    expect(plan.rows[1]).toMatchObject({ optionNames: ['Vidrio'], total: 2200, priceChanged: false })
+    const plan = buildListPlan(list, lines, { ...target(6), [listItemKey(glass)]: 4 })
+    expect(plan).toMatchObject({ blocked: false, lineCount: 4, totalUnits: 20, subtotal: 20400 })
+    expect(plan.rows[0]).toMatchObject({ inCart: 4, added: 2, total: 6000 })
+    expect(plan.rows[1]).toMatchObject({ optionNames: ['Vidrio'], total: 4400, priceChanged: false })
     expect(plan.lines[1]).toMatchObject({ key: id(300), quantity: 2, notes: 'En otra bolsa' })
     expect(plan.lines[2]?.productName).toContain('Pera')
     expect(plan.rows[0]?.name).toContain('Manzana')

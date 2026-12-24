@@ -1,5 +1,5 @@
 import { ArrowRight } from 'lucide-react'
-import { difference, ListHeading, listMoney, ProductIdentity } from './ListControls'
+import { difference, ListHeading, listMoney, PricingDetail, ProductIdentity } from './ListControls'
 import type { ListPlan } from './plan'
 
 export function ListReview({ plan, busy, cancel, apply }: {
@@ -20,7 +20,7 @@ export function ListReview({ plan, busy, cancel, apply }: {
               <span className="repl-price">{row.inCart
                 ? `${row.inCart} en carrito + ${row.added} = ${row.target}`
                 : `${row.added} ${row.added === 1 ? 'unidad nueva' : 'unidades nuevas'}`}</span>
-              {row.offer && <small className="repl-offer">{row.offer}</small>}
+              <PricingDetail row={row} />
             </ProductIdentity>
             {row.total !== null && <div className="repl-between">
               <div>

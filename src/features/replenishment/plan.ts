@@ -1,12 +1,12 @@
 import { formatMoney } from '../../lib/money'
-import { calculateCartLinePricing, calculateCartLineTotal, cartLineConfigurationKey } from '../../lib/quantity-pricing'
+import { calculateCartLinePricing, calculateCartLineTotal } from '../../lib/quantity-pricing'
 import type { CartLine, PublicProduct } from '../../types/domain'
 import { reconcileCartLines } from '../cart/CartProvider'
 import { MAX_ORDER_LINES, MAX_ORDER_UNITS } from '../cart/cartOrderLimits'
 import { validateCartLine } from '../cart/cartValidation'
 import { repeatLine } from '../checkout/repeat-order'
 import { productBenefit } from '../store/StoreProductConfigurator'
-import { listItemKey, type ListItem } from './items'
+import { fromCartLine, listItemKey, type ListItem } from './items'
 import type { ListSnapshot, ListSource } from './queries'
 
 export { combineItems, fromCartLine, listItemKey, MAX_LIST_ITEMS, type ListItem } from './items'
@@ -21,6 +21,8 @@ export type ListRow = {
   issue: string | null
   cap: number | null
   inCart: number
+  hasNotes: boolean
+  addsLine: boolean
   previousTotal: number
   total: number | null
   priceChanged: boolean
@@ -47,6 +49,25 @@ export interface ListPlan {
 
 function sumPrices(lines: readonly CartLine[]) {
   return lines.reduce((total, line) => total + calculateCartLineTotal(line), 0)
+}
+
+type CartMatch = { quantity: number; notedTotal: number; hasNotes: boolean; plainIndex?: number }
+
+// Notes split checkout prices but not a shopper's target. Only the unannotated
+// line may grow. Keep the other lines intact, including their pricing scopes.
+function indexCart(lines: readonly CartLine[]) {
+  const matches = new Map<string, CartMatch>()
+  lines.forEach((line, index) => {
+    const key = listItemKey(fromCartLine(line))
+    const match = matches.get(key) ?? { quantity: 0, notedTotal: 0, hasNotes: false }
+    match.quantity += line.quantity
+    if (line.notes.trim()) {
+      match.notedTotal += calculateCartLineTotal(line)
+      match.hasNotes = true
+    } else match.plainIndex = index
+    matches.set(key, match)
+  })
+  return matches
 }
 
 function offerLabel(product: PublicProduct, line: CartLine, snapshot: ListSnapshot, now: Date) {
@@ -106,7 +127,7 @@ export function buildListPlan(
   const categories = new Map(meta.categories.map(({ id, name }) => [id, { id, name }]))
   const caps = new Map(source.stockCaps.map(({ productId, quantity }) => [productId, quantity]))
   const existing = reconcileCartLines(basket, snapshot.products, now)
-  const byKey = new Map(existing.map((line, index) => [cartLineConfigurationKey(line), index]))
+  const byKey = indexCart(existing)
   const lines = [...existing]
   const issues = new Set<string>()
   if (!(meta.restaurant.acceptsOrders ?? meta.restaurant.isOpen)) issues.add('Esta tienda tiene los pedidos pausados.')
@@ -121,28 +142,36 @@ export function buildListPlan(
     const cap = caps.get(productId) ?? null
     const line = product ? repeatLine(saved, product, now) : undefined
     const name = line?.productName ?? saved.name
-    const position = line ? byKey.get(cartLineConfigurationKey(line)) : undefined
+    const match = byKey.get(key)
+    const position = match?.plainIndex
     const before = position === undefined ? undefined : existing[position]
-    const inCart = before?.quantity ?? 0
+    const inCart = match?.quantity ?? 0
+    const hasNotes = match?.hasNotes ?? false
     const validQuantity = Number.isInteger(target) && target > 0 && target <= MAX_ORDER_UNITS
     const issue = validQuantity ? checkItem(saved, line, product, cap) : `Elegí entre 1 y ${MAX_ORDER_UNITS} unidades.`
     if (selected && issue) issues.add(`${name} · ${issue}`)
-    const requested = line && !issue ? { ...line, quantity: target } : null
-    const added = selected && requested ? Math.max(0, target - inCart) : 0
+    const missing = Math.max(0, target - inCart)
+    const plainQuantity = (before?.quantity ?? 0) + missing
+    const requested = line && !issue && plainQuantity > 0
+      ? { ...(before ?? line), key: before?.key ?? key, quantity: plainQuantity }
+      : null
+    const added = selected && requested ? missing : 0
     if (added && requested) {
-      if (position !== undefined && before) lines[position] = { ...before, quantity: target }
-      else lines.push({ ...requested, key })
+      if (position === undefined) lines.push(requested)
+      else lines[position] = requested
     }
-    const total = requested ? calculateCartLineTotal(requested) : null
+    const plainTotal = requested ? calculateCartLineTotal(requested) : 0
+    const total = issue ? null : plainTotal + (match?.notedTotal ?? 0)
     return {
-      key, item, name, product, issue, cap, inCart, target, added, total,
+      key, item, name, product, issue, cap, inCart, hasNotes, target, added, total,
+      addsLine: added > 0 && position === undefined,
       category: product ? categories.get(product.categoryId) ?? null : null,
       optionNames: line?.selectedOptions.map(option => option.name) ?? [],
       previousTotal: saved.lineTotalCents,
-      priceChanged: total !== null && target === quantity && total !== saved.lineTotalCents,
+      priceChanged: total !== null && !hasNotes && target >= inCart && target === quantity && total !== saved.lineTotalCents,
       // Crossing a volume threshold can reprice the units already in the cart.
-      delta: added && total !== null ? total - (before ? calculateCartLineTotal(before) : 0) : 0,
-      offer: product && requested ? offerLabel(product, requested, snapshot, now) : null,
+      delta: added ? plainTotal - (before ? calculateCartLineTotal(before) : 0) : 0,
+      offer: product && requested && !hasNotes ? offerLabel(product, requested, snapshot, now) : null,
     }
   })
 
@@ -166,6 +195,6 @@ export function buildListPlan(
 
 export function reviewedLines(plan: ListPlan): CartLine[] {
   if (plan.blocked || !plan.addedUnits) return []
-  const additions = new Set(plan.rows.filter(row => row.added > 0 && !row.inCart).map(row => row.key))
+  const additions = new Set(plan.rows.filter(row => row.addsLine).map(row => row.key))
   return plan.lines.map(line => additions.has(line.key) ? { ...line, key: crypto.randomUUID() } : line)
 }

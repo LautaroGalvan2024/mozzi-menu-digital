@@ -66,8 +66,8 @@ describe('store-scoped list snapshots', () => {
     const payload = mocks.invoke.mock.calls[0]?.[1].body
     expect(payload.action).toBe('getList')
     expect(payload.review).toEqual({
-      version: 2, subtotalCents: 7000, lines: [
-        { productId: id(1), quantity: 6, optionIds: [], fromList: true },
+      version: 2, subtotalCents: 6000, lines: [
+        { productId: id(1), quantity: 5, optionIds: [], fromList: true },
         { productId: id(1), quantity: 1, optionIds: [], fromList: false },
       ],
     })

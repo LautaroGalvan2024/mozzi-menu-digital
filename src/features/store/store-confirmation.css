@@ -56,6 +56,13 @@
 .store-confirmation .text-stone-500,
 .store-payment .text-stone-500 { color: var(--store-muted); }
 .store-confirmation .underline { color: var(--commerce-action); min-height: 2.5rem; align-content: center; }
+/* The optional buyer form remains a light surface in both store themes. */
+.store-confirmation .buyer-save-order { color-scheme: light; color: #191d28; background: #fff; }
+.store-confirmation .buyer-save-order :is(.text-stone-600, .text-stone-500) { color: #475569; }
+.store-confirmation .buyer-save-order .underline { color: var(--commerce-action); min-height: 44px; }
+.store-confirmation .buyer-save-order .underline:disabled { color: #475569; }
+.store-confirmation .buyer-save-order :focus-visible { outline-color: var(--commerce-action); }
+.store-confirmation .buyer-save-order [role="alert"] { color: #991b1b; }
 .store-confirmation .mt-5.grid { gap: .34rem; }
 .store-confirmation > section > svg { width: 3.4rem; height: 3.4rem; }
 .store-payment-header > div { box-shadow: none; }

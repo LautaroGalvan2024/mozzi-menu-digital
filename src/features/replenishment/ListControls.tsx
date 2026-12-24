@@ -5,6 +5,7 @@ import type { PublicProduct } from '../../types/domain'
 import { MAX_ORDER_UNITS } from '../cart/cartOrderLimits'
 import { StoreProductMedia } from '../store/StoreProductMedia'
 import { StoreQuantityInput } from '../store/StoreQuantityInput'
+import type { ListRow } from './plan'
 import type { useReplenishment } from './useReplenishment'
 
 export type ListState = ReturnType<typeof useReplenishment>
@@ -16,6 +17,11 @@ export function listMoney(plan: ListState['plan']) {
 
 export function difference(amount: number, money: (amount: number) => string) {
   return (amount > 0 ? '+' : '') + money(amount)
+}
+
+export function PricingDetail({ row }: { row: ListRow }) {
+  if (row.hasNotes) return <small>Se conservan las notas. Las ofertas se calculan por renglón.</small>
+  return row.offer ? <small className="repl-offer">{row.offer}</small> : null
 }
 
 export function byCategory<T extends { category: Category | null }>(rows: T[], categories: Category[]) {

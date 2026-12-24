@@ -14,7 +14,7 @@ export function reviewChanged(previous: Review, next: Review) {
   if (previous.before !== next.before || previous.version !== next.version) return true
   const signature = ({ plan }: Review) => JSON.stringify([
     plan.lines, plan.subtotal, plan.minimum, plan.currency, plan.locale, plan.issues,
-    plan.rows.filter(row => row.added).map(row => [row.key, row.target, row.cap, row.offer]),
+    plan.rows.filter(row => row.added).map(row => [row.key, row.target, row.total, row.delta, row.cap, row.offer]),
   ])
   return signature(previous) !== signature(next)
 }

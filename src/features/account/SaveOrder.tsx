@@ -63,7 +63,7 @@ function SavePrompt({ actionId, recoveryToken }: OrderProof) {
   </div>
   if (expired) return <p className="mt-4 text-sm text-stone-600">Terminó el plazo para guardar esta compra.</p>
   if (!proof) return error ? <button type="button" className="button-secondary mt-4" onClick={() => { setAttempt(attempt + 1); setError('') }}>Reintentar acceso a Mis pedidos</button> : null
-  return <section className="mt-4 rounded-2xl border border-stone-200 bg-white p-4 text-center text-stone-900" aria-label="Guardar compra">
+  return <section className="buyer-save-order mt-4 rounded-2xl border border-stone-200 bg-white p-4 text-center text-stone-900" aria-label="Guardar compra">
     {!access ? <button type="button" className="button-secondary min-h-12 w-full" disabled={busy} onClick={() => session ? void claim(session) : setAccess(true)}>
       <Bookmark size={17} aria-hidden />{busy ? 'Guardando…' : 'Guardar este pedido para la próxima'}
     </button> : <>
