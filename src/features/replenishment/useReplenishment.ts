@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useStoreAccount } from '../account/StoreAccount'
 import { AccountError } from '../account/client'
+import { DEFAULT_ORDER_LIMITS } from '../cart/cartOrderLimits'
 import { useCart } from '../cart/CartProvider'
 import { buildListPlan, listItemKey, type ListItem, type ListPlan, type Selection } from './plan'
 import { loadSnapshot, nextPromotionChange, type ListEdit, type ListSnapshot } from './queries'
@@ -8,7 +9,7 @@ import { checkPendingAttempt } from '../cart/reviewedCart'
 import { commitReview, pricingTime, reviewChanged, type Review } from './review'
 
 const emptyPlan: ListPlan = {
-  rows: [], lines: [], issues: [], blocked: true, addedUnits: 0, totalUnits: 0,
+  limits: DEFAULT_ORDER_LIMITS, rows: [], lines: [], issues: [], blocked: true, addedUnits: 0, totalUnits: 0,
   lineCount: 0, subtotal: 0, cartSubtotal: 0, minimum: 0, currency: 'ARS', locale: 'es-AR',
 }
 

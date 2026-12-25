@@ -3,14 +3,14 @@ import { randomToken, sha256Hex } from "../_shared/crypto.ts";
 import { databaseApiError } from "../_shared/errors.ts";
 import { jsonResponse, safeLog, serve } from "../_shared/http.ts";
 import { orderConfirmationResponse } from "../_shared/order-confirmation.ts";
+import { MAX_CHECKOUT_BYTES } from "../_shared/order-capacity.ts";
 import { prepareOrder } from "../_shared/prepare-order.ts";
 
-const MAX_BODY_BYTES = 192 * 1_024;
 const CLIENT_EVENT_LIFETIME_MS = 30 * 60 * 1_000;
 
 serve({
   name: "create-order",
-  maxBodyBytes: MAX_BODY_BYTES,
+  maxBodyBytes: MAX_CHECKOUT_BYTES,
   handler: async (request, context) => {
     const { admin, business, ipHash, phoneHash } = await prepareOrder(
       await context.readJson(),

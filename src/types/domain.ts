@@ -134,6 +134,7 @@ export interface PublicRestaurant {
   channel?: 'menu' | 'store' | undefined
   acceptsOrders?: boolean | undefined
   storeCheckoutWhatsappEnabled?: boolean | undefined
+  maxOrderUnits?: number | null | undefined
   storeCheckoutOnlineEnabled?: boolean | undefined
   id: string
   name: string
@@ -246,6 +247,7 @@ export interface GeneratedOrder {
   whatsapp: {
     phone: string
     message: string
+    summary?: string | undefined
     url: string
   }
   clientEventToken: string | null

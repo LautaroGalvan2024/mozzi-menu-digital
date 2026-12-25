@@ -1,3 +1,4 @@
+import { ABSOLUTE_MAX_UNITS } from './order-limits'
 import type { CartLine, QuantityPrice, QuantityThreshold } from '../types/domain'
 
 export interface QuantityPricingBreakdown {
@@ -14,7 +15,7 @@ interface PricingBundle extends QuantityPrice {
 
 interface PriceStep {
   cost: number
-  bundles: PricingBundle[]
+  bundle: PricingBundle | null
 }
 
 function assertSafeMoney(value: number, label: string) {
@@ -40,8 +41,8 @@ export function calculateQuantityPricing({
   quantityThreshold?: QuantityThreshold | null
   optionUnitCents?: number
 }): QuantityPricingBreakdown {
-  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 100) {
-    throw new RangeError('La cantidad debe ser un entero entre 1 y 100.')
+  if (!Number.isInteger(quantity) || quantity < 1 || quantity > ABSOLUTE_MAX_UNITS) {
+    throw new RangeError('La cantidad debe ser un entero entre 1 y ' + ABSOLUTE_MAX_UNITS + '.')
   }
   assertSafeMoney(unitPriceCents, 'El precio unitario')
   assertSafeMoney(optionUnitCents, 'El adicional unitario')
@@ -76,7 +77,9 @@ export function calculateQuantityPricing({
   }
 
   const steps: Array<PriceStep | undefined> = Array.from({ length: quantity + 1 })
-  steps[0] = { cost: 0, bundles: [] }
+  // Keep one back pointer per quantity. Copying every previous bundle
+  // on each step would allocate quadratically for large wholesale orders.
+  steps[0] = { cost: 0, bundle: null }
   for (let current = 1; current <= quantity; current += 1) {
     for (const bundle of bundles) {
       const previous = steps[current - bundle.quantity]
@@ -84,7 +87,7 @@ export function calculateQuantityPricing({
       const cost = previous.cost + bundle.totalPriceCents
       assertSafeMoney(cost, 'El subtotal del producto')
       if (!steps[current] || cost < steps[current]!.cost) {
-        steps[current] = { cost, bundles: [...previous.bundles, bundle] }
+        steps[current] = { cost, bundle }
       }
     }
   }
@@ -97,7 +100,9 @@ export function calculateQuantityPricing({
   assertSafeMoney(totalCents, 'El total de la línea')
 
   const grouped = new Map<number, QuantityPrice & { uses: number }>()
-  for (const bundle of best.bundles) {
+  for (let left = quantity; left > 0;) {
+    const bundle = steps[left]!.bundle!
+    left -= bundle.quantity
     if (bundle.isUnit) continue
     const current = grouped.get(bundle.quantity)
     grouped.set(bundle.quantity, {
@@ -115,8 +120,8 @@ export function calculateQuantityPricing({
   }
 }
 
-export function calculateCartLinePricing(line: CartLine) {
-  return calculateQuantityPricing({
+function linePricingInput(line: CartLine) {
+  return {
     quantity: line.quantity,
     unitPriceCents: line.unitPriceCents,
     quantityPrices: line.quantityPrices,
@@ -125,7 +130,29 @@ export function calculateCartLinePricing(line: CartLine) {
       (total, option) => total + option.priceDeltaCents,
       0,
     ),
-  })
+  }
+}
+
+export function calculateCartLinePricing(line: CartLine) {
+  return calculateQuantityPricing(linePricingInput(line))
+}
+
+/** Out-of-range totals must keep the cart editable without displaying a rounded quote. */
+export function tryCalculateQuantityPricing(input: Parameters<typeof calculateQuantityPricing>[0]) {
+  try {
+    return calculateQuantityPricing(input)
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error
+    return null
+  }
+}
+
+export function tryCalculateCartLinePricing(line: CartLine) {
+  return tryCalculateQuantityPricing(linePricingInput(line))
+}
+
+export function tryCalculateCartLineTotal(line: CartLine) {
+  return tryCalculateCartLinePricing(line)?.totalCents ?? null
 }
 
 export function calculateCartLineTotal(line: CartLine) {

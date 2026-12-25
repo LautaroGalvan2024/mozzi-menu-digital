@@ -1,3 +1,4 @@
+import { ABSOLUTE_MAX_UNITS } from '../order-limits'
 import { z } from 'zod'
 
 const money = z.union([z.number().int(), z.string().regex(/^\d+$/)]).transform(Number)
@@ -107,6 +108,7 @@ export const publicMenuSchema = z.object({
     channel: z.enum(['menu', 'store']).optional(),
     acceptsOrders: z.boolean().optional(),
     storeCheckoutWhatsappEnabled: z.boolean().optional(),
+    maxOrderUnits: z.number().int().min(1).max(ABSOLUTE_MAX_UNITS).nullish(),
     storeCheckoutOnlineEnabled: z.boolean().optional(),
     id: z.string().uuid(),
     name: z.string(),
@@ -246,6 +248,7 @@ export const generatedOrderSchema = z.object({
   whatsapp: z.object({
     phone: z.string(),
     message: z.string(),
+    summary: z.string().min(1).max(2000).optional(),
     url: z.string().max(100_000).url().refine((value) => {
       const url = new URL(value)
       return url.origin === 'https://wa.me' && /^\/\d+$/.test(url.pathname)

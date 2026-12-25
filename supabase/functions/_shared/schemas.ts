@@ -8,11 +8,16 @@ import {
   normalizeSlug,
   tryNormalizePhone,
 } from "./normalize.ts";
+import {
+  exceedsMenuCapacity,
+  MAX_STORE_UNITS,
+  MENU_MAX_LINES,
+  totalUnits,
+} from "./order-capacity.ts";
 
 const uuid = z.string().uuid();
 const cents = z.number().int().min(0).max(1_000_000_000_000);
 const sortOrder = z.number().int().min(-100_000).max(100_000);
-export const MAX_ORDER_ITEMS = 25;
 const MAX_ORDER_OPTIONS = 30;
 const MAX_IMPORT_PRODUCTS = 500;
 const MAX_IMPORT_GROUPS = 2_500;
@@ -110,7 +115,7 @@ export const inviteRestaurantUserSchema = z.object({
 
 export const orderItemSchema = z.object({
   productId: uuid,
-  quantity: z.number().int().min(1).max(100),
+  quantity: z.number().int().min(1).max(MAX_STORE_UNITS),
   notes: optionalMultiline(500),
   optionIds: z.array(uuid).max(MAX_ORDER_OPTIONS).refine(
     (values) => new Set(values).size === values.length,
@@ -169,15 +174,16 @@ export const createOrderSchema = z.object({
   fulfillment: fulfillmentSchema,
   paymentMethodId: uuid,
   notes: optionalMultiline(1_000),
-  items: z.array(orderItemSchema).min(1).max(MAX_ORDER_ITEMS),
+  items: z.array(orderItemSchema).min(1).max(MAX_STORE_UNITS),
   antiSpam: z.object({
     honeypot: z.string().max(200).optional(),
     formStartedAt: z.string().datetime({ offset: true }),
     turnstileToken: z.string().min(10).max(4_096).optional(),
   }).strict(),
 }).strict().refine(
-  (value) => value.items.reduce((total, item) => total + item.quantity, 0) <= 100,
-  { path: ["items"], message: "La cantidad total de unidades es demasiado grande." },
+  ({ channel, items }) =>
+    channel === "store" ? totalUnits(items) <= MAX_STORE_UNITS : !exceedsMenuCapacity(items),
+  { path: ["items"], message: "El pedido supera la cantidad permitida." },
 ).refine(
   (value) => !value.customerSessionToken || value.channel === "store",
   { path: ["channel"], message: "La cuenta de cliente solo se usa en la tienda." },
@@ -437,19 +443,22 @@ function precheckMerchandise(
 
 export function precheckAccountCollections(input: unknown, listLimit: number): void {
   if (!isRecord(input)) return;
-  precheckArray(input.cartProductIds, ["cartProductIds"], MAX_ORDER_ITEMS, true);
+  precheckArray(input.cartProductIds, ["cartProductIds"], MAX_STORE_UNITS, true);
   if ("items" in input) {
-    precheckMerchandise(input.items, input.action === "saveList" ? listLimit : MAX_ORDER_ITEMS);
+    precheckMerchandise(input.items, input.action === "saveList" ? listLimit : MAX_STORE_UNITS);
   }
   if (isRecord(input.review)) {
-    precheckMerchandise(input.review.lines, MAX_ORDER_ITEMS, ["review", "lines"]);
+    precheckMerchandise(input.review.lines, MAX_STORE_UNITS, ["review", "lines"]);
   }
 }
 
 function precheckCollections(schema: z.ZodTypeAny, input: unknown): void {
   if (!isRecord(input)) return; // Zod rejects a non-object root without traversing it.
   if (schema === createOrderSchema) {
-    precheckMerchandise(input.items, MAX_ORDER_ITEMS);
+    precheckMerchandise(
+      input.items,
+      input.channel === "store" ? MAX_STORE_UNITS : MENU_MAX_LINES,
+    );
   } else if (schema === importProductsSchema) {
     // Check every top-level length before Zod can allocate per-row issues or
     // run transformations/graph validation on any of the import collections.

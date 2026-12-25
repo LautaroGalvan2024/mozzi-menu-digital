@@ -1,6 +1,8 @@
 import type { Json } from "../../../src/types/database.generated.ts";
 import { hmacSha256Hex, sha256Hex } from "./crypto.ts";
 import { ApiError, databaseApiError } from "./errors.ts";
+import { readJson } from "./http.ts";
+import { MAX_STORE_ACCOUNT_BYTES } from "./order-capacity.ts";
 import { handleStoreAccount, storeAccountIp } from "./store-account.ts";
 import { assert, assertEquals, assertRejects } from "./test-assert.ts";
 
@@ -328,20 +330,20 @@ Deno.test("replenishment does not accept buyer identity or expose private storag
   assert(!JSON.stringify(calls).includes(sessionToken));
   replies.set("getList", {
     ...response,
-    stockCaps: [{ productId: item.productId, quantity: 101 }],
+    stockCaps: [{ productId: item.productId, quantity: 901 }],
   });
   await assertRejects(() => run("getList", { sessionToken }));
   replies.set("getList", { ...response, catalogRevision: undefined });
   await assertRejects(() => run("getList", { sessionToken }));
 });
 
-Deno.test("100 independent usual quantities and 25 cart IDs fit a list, not an order or habit", async () => {
+Deno.test("100 independent usual quantities and 900 cart IDs fit a list, not an order or habit", async () => {
   const { run, replies } = fixture();
-  const ids = Array.from({ length: 125 }, () => crypto.randomUUID());
+  const ids = Array.from({ length: 1000 }, () => crypto.randomUUID());
   const options = Array.from({ length: 30 }, () => crypto.randomUUID());
   const items = ids.slice(0, 100).map((productId) => ({
     productId,
-    quantity: 100,
+    quantity: 900,
     optionIds: options,
   }));
   const input = {
@@ -357,7 +359,7 @@ Deno.test("100 independent usual quantities and 25 cart IDs fit a list, not an o
     items: items.map((line) => ({ ...line, name: "Reference", lineTotalCents: 3000 })),
     serverNow: expiry,
     minimumOrderCents: 0,
-    stockCaps: ids.map((productId) => ({ productId, quantity: 10 })),
+    stockCaps: ids.map((productId) => ({ productId, quantity: 900 })),
     version: 1,
     catalogRevision: 9,
   };
@@ -375,13 +377,78 @@ Deno.test("100 independent usual quantities and 25 cart IDs fit a list, not an o
   );
 });
 
+Deno.test("store accounts retain current store capacity on reads and reject injected settings", async () => {
+  const { run, replies } = fixture();
+  const current = {
+    minimumOrderCents: 0,
+    serverNow: expiry,
+    currencyCode: "ARS",
+    locale: "es-AR",
+    items: [snapshot],
+    stockCaps: [],
+  };
+  for (const maxOrderUnits of [null, 1, 900]) {
+    replies.set("source", { ...current, actionId, maxOrderUnits });
+    replies.set("getList", { ...current, version: 1, catalogRevision: 1, maxOrderUnits });
+    const source = await run("source", { sessionToken, actionId });
+    const list = await run("getList", { sessionToken });
+    assert("maxOrderUnits" in source && "maxOrderUnits" in list);
+    assertEquals(source.maxOrderUnits, maxOrderUnits);
+    assertEquals(list.maxOrderUnits, maxOrderUnits);
+  }
+  for (const maxOrderUnits of [0, 2.5, 901]) {
+    replies.set("source", { ...current, actionId, maxOrderUnits });
+    await assertRejects(() => run("source", { sessionToken, actionId }));
+  }
+  await assertRejects(() => run("getList", { sessionToken, maxOrderUnits: 900 }));
+  await assertRejects(() => run("saveHabit", { ...draft, sessionToken, maxOrderUnits: 900 }));
+});
+
+Deno.test("a fully configured 900-line review and named habit fit the account transport", async () => {
+  const { run, replies, calls } = fixture();
+  const cartProductIds = Array.from({ length: 900 }, () => crypto.randomUUID());
+  const options = Array.from({ length: 30 }, () => crypto.randomUUID());
+  const items = cartProductIds.map((productId) => ({ productId, optionIds: options, quantity: 1 }));
+  const review = {
+    version: 7,
+    subtotalCents: 12345,
+    lines: items.map((line, index) => ({ ...line, fromList: index === 0 })),
+  };
+  const body = JSON.stringify({ slug, action: "getList", sessionToken, cartProductIds, review });
+  assert(new TextEncoder().encode(body).length > 1100 * 1024);
+  const parsed = await readJson(
+    new Request("https://account.invalid", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body,
+    }),
+    MAX_STORE_ACCOUNT_BYTES,
+  );
+  assert(parsed !== null && typeof parsed === "object");
+  replies.set("getList", {
+    minimumOrderCents: 0,
+    serverNow: expiry,
+    currencyCode: "ARS",
+    locale: "es-AR",
+    items: [snapshot],
+    stockCaps: [],
+    version: 7,
+    catalogRevision: 1,
+    reviewValid: true,
+  });
+  await run("getList", parsed);
+  await run("saveHabit", { ...draft, sessionToken, items });
+  await run("saveHabit", { ...draft, sessionToken, items: [{ ...item, quantity: 900 }] });
+  assertEquals(calls.map((c) => c.action), ["getList", "saveHabit", "saveHabit"]);
+});
+
 Deno.test("invalid replenishment changes fail before the service boundary", async () => {
   const { run, calls, messages } = fixture();
   const fields = { sessionToken, version: 0, requestId: actionId, items: [item] };
   const invalidRows = [
     Array(101).fill(item),
     [{ ...item, quantity: 0 }],
-    [{ ...item, quantity: 101 }],
+    [{ ...item, quantity: 901 }],
     [{ ...item, quantity: 2.5 }],
     [{ ...item, notes: "private" }],
     [{ ...item, optionIds: Array(31).fill(actionId) }],
@@ -404,8 +471,8 @@ Deno.test("invalid replenishment changes fail before the service boundary", asyn
       { subtotalCents: -1 },
       { subtotalCents: 1.5 },
       { lines: [] },
-      { lines: Array(26).fill({ ...line, quantity: 1 }) },
-      { lines: [line, { ...line, quantity: 97, fromList: false }] },
+      { lines: Array(901).fill({ ...line, quantity: 1 }) },
+      { lines: [line, { ...line, quantity: 897, fromList: false }] },
       { lines: [item] },
       { lines: [{ ...line, fromList: false }] },
       { lines: [{ ...line, optionIds: Array(31).fill(actionId) }] },
@@ -428,7 +495,7 @@ Deno.test("invalid replenishment changes fail before the service boundary", asyn
   for (
     const request of [{}, { sessionToken, customerId: profile.id }, {
       sessionToken,
-      cartProductIds: Array(26).fill(actionId),
+      cartProductIds: Array(901).fill(actionId),
     }]
   ) {
     await assertRejects(() => run("getList", request), invalid);
@@ -458,7 +525,7 @@ Deno.test("internal actions, ambiguous access, editable prices, metadata and ove
     ["history", { sessionToken, customerId: actionId }],
     ["source", { sessionToken, actionId, habitId: actionId }],
     ["source", { sessionToken, cartProductIds: [] }],
-    ["source", { sessionToken, actionId, cartProductIds: Array(26).fill(item.productId) }],
+    ["source", { sessionToken, actionId, cartProductIds: Array(901).fill(item.productId) }],
     ["saveHabit", { sessionToken, ...habit }],
     ["saveHabit", { sessionToken, ...habit, id: actionId }],
     ["saveHabit", { sessionToken, ...habit, version: 1 }],
@@ -467,8 +534,8 @@ Deno.test("internal actions, ambiguous access, editable prices, metadata and ove
     ["saveHabit", { sessionToken, ...draft, version: 1 }],
     ["saveHabit", { sessionToken, ...draft, items: [snapshot] }],
     ["saveHabit", { sessionToken, ...draft, items: [{ ...item, notes: "private" }] }],
-    ["saveHabit", { sessionToken, ...draft, items: [item, { ...item, quantity: 97 }] }],
-    ["saveHabit", { sessionToken, ...draft, items: Array(26).fill(item) }],
+    ["saveHabit", { sessionToken, ...draft, items: [item, { ...item, quantity: 897 }] }],
+    ["saveHabit", { sessionToken, ...draft, items: Array(901).fill(item) }],
     ["deleteHabit", { sessionToken, id: actionId }],
   ] as const;
   for (const [action, fields] of invalidInputs) {

@@ -53,6 +53,19 @@ Deno.test("disabled accounts are rejected before privileged Edge work", () => {
   assertEquals(mapped.message.includes("membership"), false);
 });
 
+Deno.test("capacity and amount rejections do not disclose database details", () => {
+  for (const code of ["ORDER_CAPACITY_EXCEEDED", "ORDER_AMOUNT_EXCEEDED"]) {
+    const mapped = databaseApiError({
+      code: "22023",
+      message: code,
+      details: "private tenant configuration",
+    });
+    assertEquals(mapped.status, 422);
+    assertEquals(mapped.code, code);
+    assertEquals(mapped.message.includes("private"), false);
+  }
+});
+
 Deno.test("invalid import categories map to a sanitized validation error", () => {
   const mapped = databaseApiError({
     code: "P0001",

@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CartLine, PublicProduct } from '../../types/domain'
+import { orderLimitsFor } from '../cart/cartOrderLimits'
 import { CartProvider } from '../cart/CartProvider'
 import { buildRepeatReview, repeatLine, type RepeatSource } from '../checkout/repeat-order'
 import { fetchPublicProductsByIds } from '../public-menu/api'
@@ -34,13 +35,15 @@ const order = {
 }
 const habit = { name: 'Semanal', id: actionId, version: 3, items: [item] }
 const request = vi.fn()
+const cartLimit = vi.fn()
+const refreshCatalog = vi.fn()
 
 vi.mock('../public-menu/api', () => ({ fetchPublicProductsByIds: vi.fn() }))
 vi.mock('../public-menu/usePublicCatalog', () => ({
   usePublicStoreCatalog: () => ({
     serverNow: source.serverNow,
     groups: [{ id: second.id, variants: [second] }],
-    pages: {}, meta: { data: { restaurant: { currencyCode: 'ARS', locale: 'es-AR' } } },
+    pages: {}, meta: { data: { restaurant: { currencyCode: 'ARS', locale: 'es-AR', maxOrderUnits: cartLimit() } }, refetch: refreshCatalog },
   }),
 }))
 
@@ -58,6 +61,8 @@ function mount() {
 
 describe('Mis pedidos', () => {
   beforeEach(() => {
+    cartLimit.mockReset()
+    refreshCatalog.mockReset()
     localStorage.clear()
     localStorage.setItem(cartKey, JSON.stringify([cartLine]))
     request.mockReset().mockImplementation(async ({ action }) => {
@@ -70,6 +75,17 @@ describe('Mis pedidos', () => {
     Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value(this: HTMLDialogElement) { this.removeAttribute('open'); this.dispatchEvent(new Event('close')) } })
   })
   afterEach(cleanup)
+
+  it('renders a large historical order only when opened and never truncates its items', async () => {
+    const items = Array.from({ length: 900 }, (_, index) => ({ ...item, quantity: 1, name: `Referencia ${index + 1}` }))
+    request.mockResolvedValueOnce({ orders: [{ ...order, items }], habits: [], hasMore: false })
+    const user = mount()
+    const summary = await screen.findByText('Ver productos (900)')
+    expect(screen.queryByText('1 × Referencia 1')).toBeNull()
+    await user.click(summary)
+    expect(await screen.findByText('1 × Referencia 900')).toBeVisible()
+    expect(screen.getByText('1 × Referencia 1')).toBeVisible()
+  })
 
   it('uses the same creation key when a save times out and a different key for another habit', async () => {
     const user = mount()
@@ -94,6 +110,32 @@ describe('Mis pedidos', () => {
     })
     expect(calls[1]).toEqual(calls[0])
     expect(calls[2].createKey).not.toBe(calls[0].createKey)
+    expect(localStorage.getItem(cartKey)).toEqual(JSON.stringify([cartLine]))
+  })
+
+  it('edits a 900-unit habit and preserves its draft if the capacity changes during the save', async () => {
+    cartLimit.mockReturnValue(900)
+    const user = mount()
+    await user.click(await screen.findByRole('button', { name: 'Editar' }))
+    const input = await screen.findByLabelText('Cantidad de Arroz')
+    await user.clear(input)
+    await user.type(input, '900')
+    request.mockRejectedValueOnce(new AccountError('ORDER_CAPACITY_EXCEEDED'))
+    refreshCatalog.mockImplementation(() => cartLimit.mockReturnValue(80))
+    const save = screen.getByRole('button', { name: 'Guardar habitual' })
+    await user.click(save)
+    expect(request).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'saveHabit', items: [{ productId, quantity: 900, optionIds: [] }],
+    }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('actualizó el límite')
+    expect(refreshCatalog).toHaveBeenCalledOnce()
+    const preserved = screen.getByLabelText('Cantidad de Arroz')
+    expect(preserved).toHaveValue('900')
+    expect(save).toBeDisabled()
+    await user.clear(preserved)
+    await user.type(preserved, '80')
+    await user.click(save)
+    expect(await screen.findByText('Guardamos tu habitual.')).toBeVisible()
     expect(localStorage.getItem(cartKey)).toEqual(JSON.stringify([cartLine]))
   })
 
@@ -239,15 +281,30 @@ describe('Recompra con un carrito ocupado', () => {
     expect(buildRepeatReview(source, [product], [noted]).addedUnits).toBe(2)
   })
 
-  it('keeps the original basket when a combined wholesale purchase hits the 25/100 limits', () => {
+  it('applies custom unit-only limits to habits and combined orders', () => {
+    const custom = orderLimitsFor(900)
+    const rows = Array.from({ length: 900 }, (_, i) => ({ ...item, productId: String(i), quantity: 1 }))
+    expect(habitItems(rows, custom)).toHaveLength(900)
+    expect(() => habitItems([...rows, item], custom)).toThrow(/900 unidades/)
+    const basket = [{ ...cartLine, quantity: 899 }]
+    const review = buildRepeatReview({ ...source, maxOrderUnits: 900 }, [product], basket)
+    expect(review).toMatchObject({ totalUnits: 900, addedUnits: 1, subtotal: 720000 })
+    expect(review.notices[0]?.reason).toContain('900 unidades')
+    expect(basket[0]?.quantity).toBe(899)
+    expect(buildRepeatReview({ ...source, maxOrderUnits: 250 }, [product], basket).blocked).toBe(true)
+  })
+
+  it('keeps 25 annotated rows, permits another row and enforces only the default 100 units', () => {
     const full = Array.from({ length: 25 }, (_, index) => ({ ...cartLine, key: String(index), notes: String(index) }))
-    expect(buildRepeatReview(source, [product], full).addedUnits).toBe(0)
+    const expanded = buildRepeatReview(source, [product], full)
+    expect(expanded.rows).toHaveLength(26)
+    expect(expanded.addedUnits).toBe(2)
     const combined = buildRepeatReview(source, [product], [{ ...cartLine, quantity: 99 }])
     expect(combined.totalUnits).toBe(100)
     expect(combined.addedUnits).toBe(1)
     expect(combined.subtotal).toBe(80000)
     expect(combined.notices[0]?.reason).toContain('100 unidades')
-    expect(() => habitItems([...full.map(row => ({ ...item, quantity: row.quantity })), item])).toThrow(/25 renglones/)
+    expect(habitItems([...full.map(row => ({ ...item, quantity: row.quantity })), item])).toHaveLength(26)
     expect(() => habitItems([{ ...item, quantity: 100 }, item])).toThrow(/100 unidades/)
     expect(habitItems(groupHabitRows([item, item]))).toEqual([{ productId, quantity: 4, optionIds: [] }])
   })

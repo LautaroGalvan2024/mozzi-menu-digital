@@ -50,6 +50,9 @@ async function publication() {
 describe('StoreSettingsPage', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mocks.rpc.mockImplementation((name: string) => ({
+      abortSignal: async () => ({ data: name === 'get_store_cart_limit' ? null : false, error: null }),
+    }))
     mocks.selectedId = firstId
     rows = { [firstId]: restaurant(), [secondId]: restaurant(secondId) }
     mocks.invoke.mockReset().mockResolvedValue({ data: { configured: false, readyForPayments: false, environment: 'production' }, error: null })
@@ -78,7 +81,7 @@ describe('StoreSettingsPage', () => {
     const user = userEvent.setup()
     const { client } = show()
     mocks.rpc.mockImplementation((_name, { p_restaurant_id: id }) => ({
-      abortSignal: async () => ({ data: { campaigns: rows[id]!.store_enabled, sellers: false, delivery_schedule: false, assisted_import: false, stock_design: false }, error: null }),
+      abortSignal: async () => ({ data: _name === 'get_store_cart_limit' ? null : { campaigns: rows[id]!.store_enabled, sellers: false, delivery_schedule: false, assisted_import: false, stock_design: false }, error: null }),
     }))
     const permissions = renderHook(() => useStageOneFeatures(firstId), {
       wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,

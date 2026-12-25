@@ -1,8 +1,8 @@
 import { formatMoney } from '../../lib/money'
-import { calculateCartLinePricing, calculateCartLineTotal } from '../../lib/quantity-pricing'
+import { tryCalculateCartLinePricing, tryCalculateCartLineTotal, type QuantityPricingBreakdown } from '../../lib/quantity-pricing'
 import type { CartLine, PublicProduct } from '../../types/domain'
 import { reconcileCartLines } from '../cart/CartProvider'
-import { MAX_ORDER_LINES, MAX_ORDER_UNITS } from '../cart/cartOrderLimits'
+import { ABSOLUTE_MAX_UNITS, orderLimitsFor, type OrderLimits } from '../cart/cartOrderLimits'
 import { validateCartLine } from '../cart/cartValidation'
 import { repeatLine } from '../checkout/repeat-order'
 import { productBenefit } from '../store/StoreProductConfigurator'
@@ -33,6 +33,7 @@ export type ListRow = {
 }
 
 export interface ListPlan {
+  limits: OrderLimits
   rows: ListRow[]
   lines: CartLine[]
   issues: string[]
@@ -41,17 +42,23 @@ export interface ListPlan {
   totalUnits: number
   lineCount: number
   subtotal: number
-  cartSubtotal: number
+  cartSubtotal: number | null
   minimum: number
   currency: string
   locale: string
 }
 
-function sumPrices(lines: readonly CartLine[]) {
-  return lines.reduce((total, line) => total + calculateCartLineTotal(line), 0)
+function sumMoney(first: number | null, second: number | null) {
+  if (first === null || second === null) return null
+  const total = first + second
+  return Number.isSafeInteger(total) ? total : null
 }
 
-type CartMatch = { quantity: number; notedTotal: number; hasNotes: boolean; plainIndex?: number }
+function sumPrices(lines: readonly CartLine[]) {
+  return lines.reduce<number | null>((total, line) => sumMoney(total, tryCalculateCartLineTotal(line)), 0)
+}
+
+type CartMatch = { quantity: number; notedTotal: number | null; hasNotes: boolean; plainIndex?: number }
 
 // Notes split checkout prices but not a shopper's target. Only the unannotated
 // line may grow. Keep the other lines intact, including their pricing scopes.
@@ -62,7 +69,7 @@ function indexCart(lines: readonly CartLine[]) {
     const match = matches.get(key) ?? { quantity: 0, notedTotal: 0, hasNotes: false }
     match.quantity += line.quantity
     if (line.notes.trim()) {
-      match.notedTotal += calculateCartLineTotal(line)
+      match.notedTotal = sumMoney(match.notedTotal, tryCalculateCartLineTotal(line))
       match.hasNotes = true
     } else match.plainIndex = index
     matches.set(key, match)
@@ -70,8 +77,7 @@ function indexCart(lines: readonly CartLine[]) {
   return matches
 }
 
-function offerLabel(product: PublicProduct, line: CartLine, snapshot: ListSnapshot, now: Date) {
-  const pricing = calculateCartLinePricing(line)
+function offerLabel(product: PublicProduct, pricing: QuantityPricingBreakdown, snapshot: ListSnapshot, now: Date) {
   const amount = (value: number) => formatMoney(value, snapshot.source.currencyCode, snapshot.source.locale)
   const threshold = pricing.appliedQuantityThreshold
   if (threshold) return `Desde ${threshold.minimumQuantity} unidades · ${amount(threshold.unitPriceCents)} c/u`
@@ -123,9 +129,14 @@ export function buildListPlan(
   now = new Date(snapshot.source.serverNow),
 ): ListPlan {
   const { source, meta } = snapshot
+  const limits = orderLimitsFor(source.maxOrderUnits)
   const products = new Map(snapshot.products.map(product => [product.id, product]))
   const categories = new Map(meta.categories.map(({ id, name }) => [id, { id, name }]))
-  const caps = new Map(source.stockCaps.map(({ productId, quantity }) => [productId, quantity]))
+  // A cap equal to the store limit does not indicate a shortage. The server
+  // deliberately hides inventory beyond the amount one order can contain.
+  const caps = new Map(source.stockCaps
+    .filter(({ quantity }) => quantity < limits.maxUnits)
+    .map(({ productId, quantity }) => [productId, quantity]))
   const existing = reconcileCartLines(basket, snapshot.products, now)
   const byKey = indexCart(existing)
   const lines = [...existing]
@@ -147,8 +158,8 @@ export function buildListPlan(
     const before = position === undefined ? undefined : existing[position]
     const inCart = match?.quantity ?? 0
     const hasNotes = match?.hasNotes ?? false
-    const validQuantity = Number.isInteger(target) && target > 0 && target <= MAX_ORDER_UNITS
-    const issue = validQuantity ? checkItem(saved, line, product, cap) : `Elegí entre 1 y ${MAX_ORDER_UNITS} unidades.`
+    const validQuantity = Number.isInteger(target) && target > 0 && target <= ABSOLUTE_MAX_UNITS
+    const issue = validQuantity ? checkItem(saved, line, product, cap) : `Elegí entre 1 y ${ABSOLUTE_MAX_UNITS} unidades.`
     if (selected && issue) issues.add(`${name} · ${issue}`)
     const missing = Math.max(0, target - inCart)
     const plainQuantity = (before?.quantity ?? 0) + missing
@@ -160,8 +171,10 @@ export function buildListPlan(
       if (position === undefined) lines.push(requested)
       else lines[position] = requested
     }
-    const plainTotal = requested ? calculateCartLineTotal(requested) : 0
-    const total = issue ? null : plainTotal + (match?.notedTotal ?? 0)
+    const pricing = requested ? tryCalculateCartLinePricing(requested) : null
+    const plainTotal = requested ? pricing?.totalCents ?? null : 0
+    const beforeTotal = before ? tryCalculateCartLineTotal(before) : 0
+    const total = issue ? null : sumMoney(plainTotal, match ? match.notedTotal : 0)
     return {
       key, item, name, product, issue, cap, inCart, hasNotes, target, added, total,
       addsLine: added > 0 && position === undefined,
@@ -170,25 +183,25 @@ export function buildListPlan(
       previousTotal: saved.lineTotalCents,
       priceChanged: total !== null && !hasNotes && target >= inCart && target === quantity && total !== saved.lineTotalCents,
       // Crossing a volume threshold can reprice the units already in the cart.
-      delta: added ? plainTotal - (before ? calculateCartLineTotal(before) : 0) : 0,
-      offer: product && requested && !hasNotes ? offerLabel(product, requested, snapshot, now) : null,
+      delta: added && plainTotal !== null && beforeTotal !== null ? plainTotal - beforeTotal : 0,
+      offer: product && pricing && !hasNotes ? offerLabel(product, pricing, snapshot, now) : null,
     }
   })
 
   if (remaining.size) issues.add('Cambió tu lista. Volvé a elegir los productos.')
   const totalUnits = lines.reduce((total, line) => total + line.quantity, 0)
-  if (lines.length > MAX_ORDER_LINES) issues.add(`Son ${lines.length} renglones. Elegí hasta ${MAX_ORDER_LINES} por pedido.`)
-  if (totalUnits > MAX_ORDER_UNITS) issues.add(`Son ${totalUnits} unidades. Elegí hasta ${MAX_ORDER_UNITS} por pedido.`)
+  if (totalUnits > limits.maxUnits) issues.add(`Son ${totalUnits} unidades. Elegí hasta ${limits.maxUnits} por pedido.`)
   for (const issue of checkBasket(lines, products, caps)) issues.add(issue)
   // An oversized selection can exceed the safe integer range even if each
   // individual price fits. Only quote totals that can be represented exactly.
   const subtotal = sumPrices(lines)
-  if (!Number.isSafeInteger(subtotal)) issues.add('El importe supera el máximo admitido. Reducí la selección.')
+  const cartSubtotal = sumPrices(existing)
+  if (subtotal === null || cartSubtotal === null) issues.add('El importe supera el máximo admitido. Reducí la selección.')
   return {
-    rows, lines, issues: [...issues], blocked: issues.size > 0,
+    limits, rows, lines, issues: [...issues], blocked: issues.size > 0,
     addedUnits: rows.reduce((sum, row) => sum + row.added, 0),
     totalUnits, lineCount: lines.length,
-    subtotal: Number.isSafeInteger(subtotal) ? subtotal : 0, cartSubtotal: sumPrices(existing),
+    subtotal: subtotal ?? 0, cartSubtotal,
     minimum: source.minimumOrderCents, currency: source.currencyCode, locale: source.locale,
   }
 }

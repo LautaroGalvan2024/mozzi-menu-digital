@@ -11,6 +11,7 @@ import {
   providerRequest,
   rpc,
 } from "../_shared/mercadopago.ts";
+import { MAX_CHECKOUT_BYTES } from "../_shared/order-capacity.ts";
 import { prepareOrder } from "../_shared/prepare-order.ts";
 
 const beginSchema = z.object({
@@ -32,7 +33,7 @@ const beginSchema = z.object({
 
 serve({
   name: "create-payment",
-  maxBodyBytes: 192 * 1024,
+  maxBodyBytes: MAX_CHECKOUT_BYTES,
   handler: async (request, context) => {
     const { admin, business, ipHash, phoneHash } = await prepareOrder(
       await context.readJson(),

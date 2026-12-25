@@ -11,7 +11,8 @@ import { currentProductPrice, formatMoney } from '../../lib/money'
 import { queryKeys } from '../../lib/queryKeys'
 import { useDebouncedValue } from '../../lib/useDebouncedValue'
 import type { CartLine, PublicCatalogGroup, PublicProduct, PublicRestaurant, PublicStoreCatalogSection } from '../../types/domain'
-import { MAX_ORDER_LINES, MAX_ORDER_UNITS, orderLimitsText } from '../cart/cartOrderLimits'
+import { describeOrderLimits, orderLimitsFor } from '../cart/cartOrderLimits'
+import { CartStorageWarning } from '../cart/CartStorageWarning'
 import { useCart } from '../cart/CartProvider'
 import { fetchPublicCatalogGroup } from '../public-menu/api'
 import { usePublicStoreCatalog } from '../public-menu/usePublicCatalog'
@@ -49,6 +50,7 @@ function ProductCard({ group, section, restaurant, acceptsOrders, detailState, o
   const now = useStoreServerTime()
   const product = representative(group, now, section === 'offers' ? variant => Boolean(productBenefit(variant, restaurant, now)) : undefined)
   const purchasable = group.variants.some(variant => variant.available)
+  const { maxUnits } = orderLimitsFor(restaurant.maxOrderUnits)
   const simple = !group.family && group.variants.length === 1 && product.optionGroups.length === 0
   const line = simple ? cart.lines.find(candidate => candidate.productId === product.id && !candidate.notes && candidate.selectedOptions.length === 0) : undefined
   const price = section === 'offers' ? currentProductPrice(product, now) : purchasablePrice(group, now)
@@ -67,7 +69,7 @@ function ProductCard({ group, section, restaurant, acceptsOrders, detailState, o
         <p className="store-card-price"><span>{group.family && section !== 'offers' ? 'Desde · por unidad' : benefit?.kind === 'promotion' ? 'Oferta por unidad' : 'Precio por unidad'}</span>{money(price)}</p>
         {benefit ? <p className={`store-card-benefit is-${benefit.kind}`}><strong>{benefit.label}</strong><span>{benefit.detail}</span></p> : null}
       </div>
-      <div className="store-card-action">{line ? <div className="store-card-quantity" aria-label={`Cantidad de ${product.name}`}><button type="button" aria-label={`Quitar uno de ${product.name}`} onClick={() => line.quantity === 1 ? cart.removeLine(line.key) : cart.updateQuantity(line.key, line.quantity - 1)}><Minus aria-hidden /></button><StoreQuantityInput label={`Cantidad de ${product.name}`} quantity={line.quantity} onQuantityChange={quantity => cart.updateQuantity(line.key, quantity)} /><button type="button" aria-label={`Agregar otro ${product.name}`} onClick={() => cart.updateQuantity(line.key, Math.min(100, line.quantity + 1))}><Plus aria-hidden /></button></div> : <button type="button" className="store-card-add" disabled={!purchasable || !acceptsOrders} onClick={() => simple ? onAdd(directLine(product, group.family?.imagePath ?? null, now), product.name) : configure()}>{purchasable ? simple ? 'Agregar' : 'Elegir opciones' : 'Agotado'}{purchasable ? <Plus aria-hidden /> : null}</button>}</div>
+      <div className="store-card-action">{line ? <div className="store-card-quantity" aria-label={`Cantidad de ${product.name}`}><button type="button" aria-label={`Quitar uno de ${product.name}`} onClick={() => line.quantity === 1 ? cart.removeLine(line.key) : cart.updateQuantity(line.key, line.quantity - 1)}><Minus aria-hidden /></button><StoreQuantityInput max={maxUnits} label={`Cantidad de ${product.name}`} quantity={line.quantity} onQuantityChange={quantity => cart.updateQuantity(line.key, quantity)} /><button type="button" aria-label={`Agregar otro ${product.name}`} disabled={line.quantity >= maxUnits} onClick={() => cart.updateQuantity(line.key, line.quantity + 1)}><Plus aria-hidden /></button></div> : <button type="button" className="store-card-add" disabled={!purchasable || !acceptsOrders} onClick={() => simple ? onAdd(directLine(product, group.family?.imagePath ?? null, now), product.name) : configure()}>{purchasable ? simple ? 'Agregar' : 'Elegir opciones' : 'Agotado'}{purchasable ? <Plus aria-hidden /> : null}</button>}</div>
     </div>
   </article>
 }
@@ -235,6 +237,7 @@ export function PublicStorePage() {
   const money = (amount: number) => formatMoney(amount, restaurant.currencyCode, restaurant.locale)
   const acceptsOrders = restaurant.acceptsOrders ?? restaurant.isOpen
   const recovery = readPaymentRecovery(restaurant.slug)
+  const limits = orderLimitsFor(restaurant.maxOrderUnits)
   const isCurrentCart = cart.channel === 'store' && cart.restaurantSlug === restaurant.slug
   const itemCount = isCurrentCart ? cart.itemCount : 0
   const storePath = commercePath(restaurant.slug, 'store')
@@ -277,6 +280,7 @@ export function PublicStorePage() {
 
   return <StoreServerTimeContext.Provider value={storeNow}><div className={`public-store ${itemCount > 0 ? 'has-cart-dock' : ''}`} onPointerDownCapture={() => { if (!catalogMounted) setCatalogMounted(true) }} onKeyDownCapture={() => { if (!catalogMounted) setCatalogMounted(true) }} style={{ '--brand': restaurant.primaryColor, '--brand-secondary': restaurant.secondaryColor } as CSSProperties}>
     <a href="#store-catalog" className="store-skip-link">Ir a los productos</a><p className="sr-only" role="status" aria-live="polite">{announcement}</p>
+    {isCurrentCart && cart.storageWarning && <CartStorageWarning />}
     <header className={`store-header ${heroVisible ? 'store-header-landing' : 'store-header-compact'}`}><div className="page-shell">
       <div className="store-topbar"><Link to={storePath} className="store-identity"><span className="store-logo">{logo.src ? <img src={logo.src} srcSet={logo.srcSet} sizes="64px" decoding="async" alt="" /> : <Store aria-hidden />}</span><div className="min-w-0"><span className="store-eyebrow">Tienda online</span><span className="store-brand-name">{restaurant.tradeName}</span></div></Link>
         {account?.enabled && <nav className="store-account-nav" aria-label="Mi cuenta">
@@ -291,8 +295,8 @@ export function PublicStorePage() {
       {catalogMounted ? <>
       <div className="store-order-guidance">
         {restaurant.minimumOrderCents > 0 ? <p>Mínimo de compra <strong>{money(restaurant.minimumOrderCents)}</strong></p> : null}
-        <p>{orderLimitsText} Podés reducir cantidades o quitar renglones desde el carrito.</p>
-        <p className="store-order-limit-alert" role="status">{isCurrentCart && (cart.lines.length > MAX_ORDER_LINES || itemCount > MAX_ORDER_UNITS) ? 'El carrito supera el límite del pedido. Ajustalo para continuar.' : ''}</p>
+        <p>{describeOrderLimits(limits)} Podés reducir cantidades o quitar renglones desde el carrito.</p>
+        <p className="store-order-limit-alert" role="status">{isCurrentCart && itemCount > limits.maxUnits ? 'El carrito supera el límite del pedido. Ajustalo para continuar.' : ''}</p>
       </div>
       {landing ? <Suspense fallback={null}><ActiveCampaignBanners slug={restaurant.slug} channel="store" /></Suspense> : null}
       {!productId && recovery ? <Link className="store-recovery" to={commercePath(restaurant.slug, 'store', '/pago')}><span className="store-recovery-icon"><ShoppingBag aria-hidden /></span><span><strong>Consultar mi última compra</strong><span>Revisá el estado del pedido y del pago.</span></span><ArrowRight aria-hidden /></Link> : null}
@@ -307,9 +311,9 @@ export function PublicStorePage() {
       </>}
       </> : null}
     </main>
-    {itemCount > 0 ? <div className="store-cart-dock"><Link to={commercePath(restaurant.slug, 'store', '/carrito')}><span><ShoppingBag aria-hidden />Ver carrito · {itemCount}</span><span>{money(cart.subtotalCents)}<ArrowRight aria-hidden /></span></Link></div> : null}
+    {itemCount > 0 ? <div className="store-cart-dock"><Link to={commercePath(restaurant.slug, 'store', '/carrito')}><span><ShoppingBag aria-hidden />Ver carrito · {itemCount}</span><span>{cart.amountInvalid ? 'Revisá el importe' : money(cart.subtotalCents)}<ArrowRight aria-hidden /></span></Link></div> : null}
     {selection ? <Suspense fallback={<p role="status" className="fixed inset-x-0 bottom-4 z-50 mx-auto w-fit rounded-lg bg-white px-4 py-2 text-sm shadow-lg">Cargando opciones del producto…</p>}>
-      <ProductDialog onSaveToList={saveToList} product={selection.product} variants={selection.variants} restaurant={restaurant} now={storeNow} onClose={() => setSelection(null)} onAdd={line => addLine(line, line.productName)} />
+      <ProductDialog maxQuantity={limits.maxUnits} onSaveToList={saveToList} product={selection.product} variants={selection.variants} restaurant={restaurant} now={storeNow} onClose={() => setSelection(null)} onAdd={line => addLine(line, line.productName)} />
     </Suspense> : null}
     {showHours ? <Suspense fallback={<p role="status">Cargando horarios…</p>}>
       <RestaurantHoursDialog restaurantName={restaurant.tradeName} timeZone={restaurant.timezone} locale={restaurant.locale} businessHours={catalog.meta.data.businessHours} specialHours={catalog.meta.data.specialHours} onClose={() => setShowHours(false)} />

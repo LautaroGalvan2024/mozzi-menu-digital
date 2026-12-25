@@ -1,13 +1,13 @@
 import { z } from 'zod'
 import type { CartLine } from '../../types/domain'
-import { MAX_ORDER_UNITS } from '../cart/cartOrderLimits'
+import { ABSOLUTE_MAX_UNITS } from '../cart/cartOrderLimits'
 import { sourceSchema } from '../checkout/repeat-order'
 
 export const MAX_LIST_ITEMS = 100
 
 const itemSchema = z.object({
   productId: z.uuid(),
-  quantity: z.number().int().min(1).max(MAX_ORDER_UNITS),
+  quantity: z.number().int().min(1).max(ABSOLUTE_MAX_UNITS),
   optionIds: z.array(z.uuid()).max(30).refine(ids => new Set(ids).size === ids.length),
 })
 export type ListItem = z.infer<typeof itemSchema>
@@ -21,7 +21,7 @@ function distinctItems(items: ListItem[]) {
 }
 
 // Strip client-side prices, names and notes before the request. An empty list
-// is a valid edit. The 25/100 order limits only apply to the reviewed basket.
+// is a valid edit. The current store limits only apply to a reviewed basket.
 export const inputSchema = z.array(itemSchema).max(MAX_LIST_ITEMS).refine(distinctItems)
 export const storedItemsSchema = z.array(sourceSchema.shape.items.element.extend(itemSchema.shape))
   .max(MAX_LIST_ITEMS).refine(distinctItems)

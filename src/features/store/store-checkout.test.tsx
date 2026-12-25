@@ -4,13 +4,13 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CheckoutPage } from '../checkout/CheckoutPage'
 
-const mocks = vi.hoisted(() => ({ invoke: vi.fn(), clear: vi.fn(), activate: vi.fn(), reconcile: vi.fn(), whatsappEnabled: false }))
+const mocks = vi.hoisted(() => ({ invoke: vi.fn(), clear: vi.fn(), activate: vi.fn(), reconcile: vi.fn(), whatsappEnabled: false, quantity: 1, limit: 100, refresh: vi.fn() }))
 vi.mock('../../lib/env', () => ({ env: { isTurnstileConfigured: false } }))
 vi.mock('../../lib/supabase/client', () => ({ supabase: { functions: { invoke: mocks.invoke } } }))
 const line = { key: '10000000-0000-4000-8000-000000000001', productId: '10000000-0000-4000-8000-000000000002', productName: 'Funda roja', productImagePath: null, quantity: 1, notes: '', unitPriceCents: 1000, quantityPrices: [], selectedOptions: [] }
-vi.mock('../cart/CartProvider', () => ({ useCart: () => ({ channel: 'store', restaurantSlug: 'fundas', lines: [line], subtotalCents: 1000, itemCount: 1, activateRestaurant: mocks.activate, reconcileProducts: mocks.reconcile, clear: mocks.clear }) }))
-vi.mock('../public-menu/usePublicMenu', () => ({ usePublicMenu: () => ({ isLoading: false, data: {
-  restaurant: { id: '10000000-0000-4000-8000-000000000003', slug: 'fundas', name: 'Fundas', address: 'Calle Uno', pickupEnabled: true, deliveryEnabled: false, isOpen: false, acceptsOrders: true, storeCheckoutWhatsappEnabled: mocks.whatsappEnabled, storeCheckoutOnlineEnabled: true, minimumOrderCents: 0, whatsappPhone: '+5493492123456', currencyCode: 'ARS', locale: 'es-AR' },
+vi.mock('../cart/CartProvider', () => ({ useCart: () => ({ channel: 'store', restaurantSlug: 'fundas', lines: [{ ...line, quantity: mocks.quantity }], subtotalCents: 1000 * mocks.quantity, itemCount: mocks.quantity, activateRestaurant: mocks.activate, reconcileProducts: mocks.reconcile, clear: mocks.clear }) }))
+vi.mock('../public-menu/usePublicMenu', () => ({ usePublicMenu: () => ({ isLoading: false, refresh: mocks.refresh, data: {
+  restaurant: { maxOrderUnits: mocks.limit, id: '10000000-0000-4000-8000-000000000003', slug: 'fundas', name: 'Fundas', address: 'Calle Uno', pickupEnabled: true, deliveryEnabled: false, isOpen: false, acceptsOrders: true, storeCheckoutWhatsappEnabled: mocks.whatsappEnabled, storeCheckoutOnlineEnabled: true, minimumOrderCents: 0, whatsappPhone: '+5493492123456', currencyCode: 'ARS', locale: 'es-AR' },
   categories: [{ products: [{ id: line.productId, available: true, optionGroups: [] }] }], paymentMethods: [], deliveryZones: [],
 } }) }))
 const session = { order: { actionId: '10000000-0000-4000-8000-000000000004', displayNumber: 'PED-1', status: 'generated', totalCents: 1000, currencyCode: 'ARS', createdAt: '2026-10-27T12:00:00Z' }, payment: { status: 'pending', checkoutUrl: 'https://www.mercadopago.com.ar/checkout/v1/redirect?pref_id=123', expiresAt: '2099-10-27T12:30:00Z' }, recoveryToken: 'a'.repeat(43), recoveryExpiresAt: '2099-11-27T12:00:00Z' }
@@ -19,8 +19,35 @@ function page() { return render(<MemoryRouter initialEntries={['/t/fundas/checko
 async function fill() { await userEvent.type(screen.getByLabelText('Nombre y apellido'), 'Ana Pérez'); await userEvent.type(screen.getByLabelText('Teléfono'), '+5493492123456') }
 
 describe('store online checkout', () => {
-  beforeEach(() => { vi.clearAllMocks(); localStorage.clear(); sessionStorage.clear(); mocks.whatsappEnabled = false })
+  beforeEach(() => { vi.clearAllMocks(); localStorage.clear(); sessionStorage.clear(); mocks.whatsappEnabled = false; mocks.quantity = 1; mocks.limit = 100 })
   afterEach(cleanup)
+
+  it('blocks a direct checkout above the updated unit maximum and keeps the cart', async () => {
+    mocks.limit = 74
+    mocks.quantity = 75
+    page()
+    expect(await screen.findByRole('link', { name: 'Ajustar carrito' })).toHaveAttribute('href', '/t/fundas/carrito')
+    expect(screen.getByRole('button', { name: 'Continuar al pago' })).toBeDisabled()
+    expect(mocks.invoke).not.toHaveBeenCalled()
+    expect(mocks.clear).not.toHaveBeenCalled()
+  })
+
+  it('refreshes after the server lowers capacity without clearing or retrying the attempted purchase', async () => {
+    mocks.limit = 900
+    mocks.quantity = 900
+    mocks.invoke.mockResolvedValueOnce({ data: null, error: { context: new Response(JSON.stringify({
+      error: { code: 'ORDER_CAPACITY_EXCEEDED', message: 'capacity changed' },
+    }), { status: 422 }) } })
+    page(); await fill()
+    await userEvent.click(screen.getByRole('button', { name: 'Continuar al pago' }))
+    expect(await screen.findByText(/El pedido supera el máximo de la tienda/)).toBeVisible()
+    expect(mocks.refresh).toHaveBeenCalledOnce()
+    expect(mocks.invoke).toHaveBeenCalledOnce()
+    expect(mocks.invoke.mock.calls[0]![1].body.items[0].quantity).toBe(900)
+    expect(mocks.clear).not.toHaveBeenCalled()
+    expect(screen.getByLabelText('Nombre y apellido')).toHaveValue('Ana Pérez')
+  })
+
   it('keeps guest checkout and the final action visible next to a compact order summary', async () => {
     page()
     expect(screen.getByText('No necesitás crear una cuenta.')).toBeVisible()

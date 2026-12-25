@@ -474,7 +474,9 @@ describe('operational order details', () => {
         return {
           select: () => ({
             eq: () => ({
-              eq: () => ({ order: async () => ({ data: [], error: null }) }),
+              eq: () => ({
+                order: () => ({ data: [], error: null, order: async () => ({ data: [], error: null }) }),
+              }),
             }),
           }),
         }
@@ -513,7 +515,7 @@ function setupInventoryOrder(status: string, itemOverrides: Record<string, unkno
       id: '50000000-0000-4000-8000-000000000001', order_id: ORDER_ID, product_id: PRODUCT_ID,
       product_name_snapshot: 'Producto de prueba', product_code_snapshot: 'P-1', quantity: 3,
       unit_price_cents: 100, base_subtotal_cents: 300, pricing_mode_snapshot: 'unit', pricing_breakdown_snapshot: { mode: 'unit', unitPriceCents: 100, baseSubtotalCents: 300, components: [] }, options_total_unit_cents: 0, line_total_cents: 300, notes: null,
-      ...itemOverrides,
+      options: [], ...itemOverrides,
     }] : []
     if (table === 'order_items') rows.push(...additionalItems.map(item => ({ ...rows[0]!, ...item })))
     const request: Record<string, unknown> & PromiseLike<unknown> = { then(resolve, reject) { return Promise.resolve({ data: rows, error: null }).then(resolve, reject) }, single: () => Promise.resolve({ data: order, error: null }) }

@@ -1,5 +1,7 @@
 import { ApiError } from "./errors.ts";
 import { sha256Hex } from "./crypto.ts";
+import { readJson } from "./http.ts";
+import { MAX_CHECKOUT_BYTES } from "./order-capacity.ts";
 import { parseOrderRequest } from "./prepare-order.ts";
 import {
   createOrderSchema,
@@ -7,7 +9,7 @@ import {
   importProductsSchema,
   parseInput,
 } from "./schemas.ts";
-import { assertEquals, assertRejects } from "./test-assert.ts";
+import { assert, assertEquals, assertRejects } from "./test-assert.ts";
 
 const validOrder = {
   restaurantSlug: "Café Central",
@@ -111,7 +113,7 @@ Deno.test("checkout forwards only the hash of a store session and leaves guest r
   );
 });
 
-Deno.test("order validation accepts a canonical 100-unit line and rejects totals above 100", async () => {
+Deno.test("legacy ordering without a channel accepts 100 units and rejects totals above 100", async () => {
   const parsed = parseInput(createOrderSchema, {
     ...validOrder,
     items: [{ ...validOrder.items[0], quantity: 100 }],
@@ -125,6 +127,92 @@ Deno.test("order validation accepts a canonical 100-unit line and rejects totals
         items: [{ ...validOrder.items[0], quantity: 101 }],
       }),
     (error) => error instanceof ApiError && error.code === "VALIDATION_ERROR",
+  );
+});
+
+Deno.test("both checkout modes accept 900 store units, with no independent line ceiling", async () => {
+  const one = { ...validOrder.items[0]!, quantity: 1 };
+  for (const checkoutMode of ["whatsapp", "online"]) {
+    const input = { ...validOrder, checkoutMode, channel: "store" };
+    for (
+      const [count, quantity] of [[1, 900], [26, 1], [100, 1], [80, 3], [300, 3], [900, 1]] as const
+    ) {
+      const items = Array.from(
+        { length: count },
+        () => ({ ...one, productId: crypto.randomUUID(), quantity }),
+      );
+      const { business } = await parseOrderRequest({ ...input, items });
+      assertEquals(business.items, items);
+    }
+    for (
+      const items of [
+        [{ ...one, quantity: 901 }],
+        [{ ...one, quantity: 900 }, one],
+        [{ ...one, quantity: 0 }],
+        [{ ...one, quantity: 1.5 }],
+        uninspectableArray(901),
+      ]
+    ) {
+      await assertRejects(
+        () => parseOrderRequest({ ...input, items }),
+        (error) => error instanceof ApiError && error.status === 422,
+      );
+    }
+    await assertRejects(() => parseOrderRequest({ ...input, maxOrderUnits: 900 }));
+  }
+});
+
+Deno.test("menu orders never opt into store capacity, even if the channel is absent", async () => {
+  const item = { ...validOrder.items[0], quantity: 4 };
+  for (const channel of ["menu", undefined]) {
+    const input = { ...validOrder, channel };
+    const { business } = await parseOrderRequest({ ...input, items: Array(25).fill(item) });
+    assertEquals(business.items.length, 25);
+    for (
+      const items of [
+        [{ ...item, quantity: 101 }],
+        [{ ...item, quantity: 97 }, item],
+        uninspectableArray(26),
+      ]
+    ) {
+      await assertRejects(
+        () => parseOrderRequest({ ...input, items }),
+        (error) => invalidField(error, "items"),
+      );
+    }
+  }
+});
+
+Deno.test("a 900-line checkout with all options and multibyte notes fits the bounded reader", async () => {
+  const optionIds = Array.from({ length: 30 }, () => crypto.randomUUID());
+  const items = Array.from({ length: 900 }, () => ({
+    productId: crypto.randomUUID(),
+    quantity: 1,
+    notes: "雪".repeat(500),
+    optionIds,
+  }));
+  const payload = {
+    ...validOrder,
+    channel: "store",
+    customerSessionToken: "s".repeat(43),
+    items,
+    notes: "雪".repeat(1000),
+    antiSpam: { ...validOrder.antiSpam, turnstileToken: "a".repeat(4096) },
+  };
+  const body = JSON.stringify(payload);
+  const request = (body: string) =>
+    new Request("https://checkout.invalid/", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body,
+    });
+  assert(new TextEncoder().encode(body).length > 2400 * 1024);
+  const { business } = await parseOrderRequest(await readJson(request(body), MAX_CHECKOUT_BYTES));
+  assertEquals(business.items.length, 900);
+  assertEquals(business.items.at(-1), items.at(-1));
+  await assertRejects(
+    () => readJson(request(" ".repeat(MAX_CHECKOUT_BYTES + 1)), MAX_CHECKOUT_BYTES),
+    (error) => error instanceof ApiError && error.status === 413,
   );
 });
 
@@ -295,7 +383,7 @@ Deno.test("collection prechecks preserve readable shape errors and optional impo
   );
 });
 
-Deno.test("order prechecks preserve the exact current line and option limits", () => {
+Deno.test("legacy prechecks preserve the exact 25-line and 30-option limits", () => {
   const optionIds = Array.from(
     { length: 30 },
     (_, index) => `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`,

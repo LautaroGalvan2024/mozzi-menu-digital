@@ -163,8 +163,30 @@ describe('cart validation and deliberate reconfiguration', () => {
     expect(stored()).toEqual([line])
   })
 
+  it('shows unsaved quantities and keeps the in-memory cart if browser storage fills up', async () => {
+    mocks.menu.restaurant.channel = 'store'
+    mocks.menu.restaurant.maxOrderUnits = 900
+    localStorage.setItem('mozzi:cart:store:mozzi', JSON.stringify([{ ...line, quantity: 898 }]))
+    render(app('/t'))
+    const add = await screen.findByRole('button', { name: 'Sumar Arroz' })
+    const writes = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('QuotaExceededError') })
+    try {
+      await userEvent.click(add)
+      expect(await screen.findByText(/No pudimos guardar los cambios en este dispositivo/)).toBeVisible()
+      expect(screen.getByText('899')).toBeVisible()
+    } finally {
+      writes.mockRestore()
+    }
+    await userEvent.click(add)
+    expect(screen.queryByText(/No pudimos guardar los cambios en este dispositivo/)).toBeNull()
+    expect(screen.getByText('900')).toBeVisible()
+    expect(add).toBeDisabled()
+    const saved: CartLine[] = JSON.parse(localStorage.getItem('mozzi:cart:store:mozzi')!)
+    expect(saved.reduce((units, item) => units + item.quantity, 0)).toBe(900)
+  })
+
   it.each([
-    { count: 26, quantities: [1], message: 'Tenés 26 renglones y 26 unidades.' },
+    { count: 101, quantities: [1], message: 'Tenés 101 renglones y 101 unidades.' },
     { count: 2, quantities: [1, 100], message: 'Tenés 2 renglones y 101 unidades.' },
   ])('explains how to adjust a store cart past its limit ($message)', async ({ count, quantities, message }) => {
     mocks.menu.restaurant.channel = 'store'
@@ -177,7 +199,7 @@ describe('cart validation and deliberate reconfiguration', () => {
     localStorage.setItem('mozzi:cart:store:mozzi', JSON.stringify(lines))
     render(app('/t'))
 
-    expect(await screen.findByText('Hasta 25 renglones y 100 unidades en total por pedido.')).toBeVisible()
+    expect(await screen.findByText('Hasta 100 unidades en total por pedido.')).toBeVisible()
     expect(screen.getByText(new RegExp(message))).toHaveTextContent('Reducí cantidades o quitá renglones para continuar.')
     expect(screen.getByRole('button', { name: 'Continuar' })).toBeDisabled()
     await userEvent.click(screen.getAllByRole('button', { name: 'Quitar Arroz' })[0]!)

@@ -30,6 +30,8 @@ const messages: Record<string, string> = {
   STORE_LIST_DISABLED: 'La tienda deshabilitó Mi lista de reposición. Conservamos tu carrito.',
   STORE_LIST_CONFLICT: 'Tu lista cambió en otro equipo. Volvé a cargarla y revisá los cambios.',
   STORE_LIST_UNAVAILABLE: 'Revisá los productos de tu lista. Alguna presentación ya no está disponible.',
+  ORDER_AMOUNT_EXCEEDED: 'El importe supera el máximo admitido. Reducí las cantidades antes de guardar.',
+  ORDER_CAPACITY_EXCEEDED: 'La tienda actualizó el límite por pedido. Revisá las cantidades antes de guardar.',
   STORE_HABIT_LIMIT: 'Podés guardar hasta 10 pedidos habituales en esta tienda. Editá o eliminá uno para continuar.',
   STORE_HABIT_CONFLICT: 'El habitual cambió. Volvé a abrirlo antes de editar.',
   STORE_HABIT_UNAVAILABLE: 'No se pudo recuperar el habitual.',

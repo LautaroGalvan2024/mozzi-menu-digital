@@ -77,6 +77,29 @@ describe('Mi lista de reposición', () => {
     expect(JSON.parse(localStorage.getItem(basket)!)).toMatchObject([{ productId: id(1), quantity: 7 }])
   })
 
+  it('revalidates reduced unit-only limits without losing the weekly target or the cart', async () => {
+    const records = JSON.stringify([cartLine(1, 4)])
+    localStorage.setItem(basket, records)
+    const data = snapshot()
+    data.source.maxOrderUnits = 900
+    mocks.load.mockResolvedValue(data)
+    const user = mount()
+    const quantity = await screen.findByLabelText('Cantidad de Producto 1')
+    await user.clear(quantity)
+    await user.type(quantity, '900')
+    await user.click(screen.getByRole('button', { name: 'Revisar carrito' }))
+    const confirm = await screen.findByRole('button', { name: 'Agregar 896 unidades al carrito' })
+    const reduced = snapshot()
+    reduced.source.maxOrderUnits = 120
+    mocks.load.mockResolvedValue(reduced)
+    await user.click(confirm)
+    expect(await screen.findByText('900 de 120 unidades')).toBeVisible()
+    expect(screen.queryByText(/de 25 renglones/)).toBeNull()
+    expect(screen.getByLabelText('Elegir Producto 1')).toBeChecked()
+    expect(screen.getByLabelText('Cantidad de Producto 1')).toHaveValue('900')
+    expect(localStorage.getItem(basket)).toBe(records)
+  })
+
   it('shows a combined six-unit quote without pooling prices across separate checkout lines', async () => {
     const line = { ...cartLine(1, 4), notes: 'En bolsa aparte' }
     localStorage.setItem(basket, JSON.stringify([line]))
@@ -98,7 +121,7 @@ describe('Mi lista de reposición', () => {
     expect(JSON.parse(localStorage.getItem(basket)!)).toMatchObject([line, { quantity: 2, notes: '' }])
   })
 
-  it('filters by code and accent, selects only eligible visible rows and never splits orders over the limit', async () => {
+  it('filters by code and accent, selects 79 eligible products without a row limit', async () => {
     const numbers = Array.from({ length: 80 }, (_, i) => i + 1)
     mocks.load.mockResolvedValue(snapshot(numbers.map(n => item(n)), numbers.map(n => product(n, {
       name: `Azúcar ${n}`, code: `AR${n}`, available: n !== 80,
@@ -110,7 +133,8 @@ describe('Mi lista de reposición', () => {
     expect(screen.getByLabelText('Elegir Azúcar 12')).toBeChecked()
     await user.clear(search)
     await user.click(screen.getByRole('button', { name: 'Marcar categoría' }))
-    expect(screen.getByText(/Te pasás por 54 renglones/)).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Revisar carrito' })).toBeEnabled()
+    expect(screen.queryByText('Ajustá tu selección')).toBeNull()
     expect(screen.getByText('Elegidos · 79')).toBeVisible()
     expect(screen.queryByLabelText('Elegir Azúcar 80')).toBeNull()
     expect(mocks.load).toHaveBeenCalledTimes(1)

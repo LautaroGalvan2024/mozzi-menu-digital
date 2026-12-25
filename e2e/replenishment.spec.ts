@@ -14,20 +14,28 @@ const product = {
   quantityPrices: [], optionGroups: [], sortOrder: 0,
 }
 
-async function fixture(page: Page, size = 1) {
+interface BasketFixture {
+  size?: number
+  extraProducts?: number
+  maxOrderUnits?: number
+}
+
+async function fixture(page: Page, { size = 1, extraProducts = 0, maxOrderUnits }: BasketFixture = {}) {
   let active = true
   let expired = false
   const token = 'b'.repeat(43)
   const profile = { id: id(3), email: 'demo@example.invalid', firstName: 'Ana', lastName: 'Prueba' }
   const calls: string[] = []
-  const products = Array.from({ length: size }, (_, i) => i === 0 ? product
+  const products = Array.from({ length: size + extraProducts }, (_, i) => i === 0 ? product
     : { ...product, id: id(100 + i), name: 'Producto ' + i, code: 'ART' + i, quantityThreshold: null })
-  const items = products.map((row, i) => ({
+  const items = products.slice(0, size).map((row, i) => ({
     productId: row.id, name: row.name, quantity: size === 1 ? 2 : i === 25 ? 1 : 4,
     lineTotalCents: 240000, optionIds: [],
   }))
-  const cart = [{ key: id(4), productId: product.id, productName: product.name, quantity: 4, productImagePath: null,
-    notes: '', unitPriceCents: product.basePriceCents, quantityPrices: [], quantityThreshold: product.quantityThreshold, selectedOptions: [] }]
+  const cart = (extraProducts ? products.slice(size) : [product]).map((row, index) => ({
+    key: id(10000 + index), productId: row.id, productName: row.name, quantity: extraProducts ? 1 : 4, productImagePath: null,
+    notes: '', unitPriceCents: row.basePriceCents, quantityPrices: [], quantityThreshold: row.quantityThreshold, selectedOptions: [],
+  }))
   await page.addInitScript(({ key, lines }) => {
     if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify(lines))
   }, { key: cartKey, lines: cart })
@@ -38,7 +46,7 @@ async function fixture(page: Page, size = 1) {
       currencyCode: 'ARS', locale: 'es-AR', logoPath: null, coverPath: null, primaryColor: '#135347',
       secondaryColor: '#e1f5ed', deliveryEnabled: false, pickupEnabled: true, minimumOrderCents: 0,
       defaultPreparationMinutes: 30, isOpen: true, acceptsOrders: true, nextOpeningAt: null,
-      channel: 'store', storeCheckoutWhatsappEnabled: true,
+      channel: 'store', storeCheckoutWhatsappEnabled: true, maxOrderUnits,
     },
     categories: [{ id: product.categoryId, name: 'Almacén', slug: 'almacen', description: '', imagePath: null, sortOrder: 0, products }],
     businessHours: [], specialHours: [], deliveryZones: [], paymentMethods: [],
@@ -64,13 +72,22 @@ async function fixture(page: Page, size = 1) {
     expect(body.action).toBe('getList')
     expect(active).toBe(true)
     if (expired) return route.fulfill({ status: 401, json: { error: { code: 'STORE_SESSION_INVALID' } } })
-    if (body.review) expect(body.review).toEqual({
+    if (body.review && extraProducts) {
+      expect(body.cartProductIds).toEqual(cart.map(line => line.productId))
+      expect(body.review).toEqual({
+        version: 1, subtotalCents: (extraProducts + 1) * product.basePriceCents,
+        lines: [
+          ...cart.map(line => ({ productId: line.productId, quantity: 1, optionIds: [], fromList: false })),
+          { productId: product.id, quantity: 1, optionIds: [], fromList: true },
+        ],
+      })
+    } else if (body.review) expect(body.review).toEqual({
       version: 1, subtotalCents: 600000, lines: [{ productId: product.id, quantity: 6, optionIds: [], fromList: true }],
     })
     return route.fulfill({ json: {
       ...(body.review ? { reviewValid: true } : {}),
       serverNow: '2026-12-20T15:00:00Z', minimumOrderCents: 0, currencyCode: 'ARS', locale: 'es-AR',
-      version: 1, catalogRevision: 1, stockCaps: size === 1 ? [{ productId: product.id, quantity: 10 }] : [], items,
+      version: 1, catalogRevision: 1, maxOrderUnits, stockCaps: size === 1 ? [{ productId: product.id, quantity: 10 }] : [], items,
     } })
   })
   return {
@@ -166,16 +183,52 @@ test('ficha accesible desde el enlace directo a la lista en pantalla angosta y o
   expect((await data.readCart())[0].quantity).toBe(4)
 })
 
-test('26 renglones y 101 unidades conservan la selección completa hasta corregir a 25 y 100', async ({ page }) => {
-  const data = await fixture(page, 26)
+test('el límite predeterminado permite conservar los 26 renglones al corregir de 101 a 100 unidades', async ({ page }) => {
+  const data = await fixture(page, { size: 26 })
   await page.goto(shop + '/mi-lista')
   await data.login()
   await page.getByRole('button', { name: 'Marcar categoría' }).click()
-  await expect(page.getByText('26 de 25 renglones · 101 de 100 unidades')).toBeVisible()
+  await expect(page.getByText('101 de 100 unidades')).toBeVisible()
+  await expect(page.getByText('Sobra 1 unidad. Tu carrito sigue igual.')).toBeVisible()
   await expect(page.getByRole('checkbox', { checked: true })).toHaveCount(26)
   expect((await data.readCart())[0].quantity).toBe(4)
-  await page.getByRole('checkbox', { name: 'Elegir Producto 25' }).uncheck()
+  await page.getByRole('button', { name: 'Restar · Cantidad de Producto 24', exact: true }).click()
+  await expect(page.getByRole('checkbox', { checked: true })).toHaveCount(26)
   await page.getByRole('button', { name: 'Revisar carrito' }).click()
   await expect(page.getByRole('button', { name: 'Agregar 96 unidades al carrito' })).toBeEnabled()
   expect((await data.readCart())[0].quantity).toBe(4)
+})
+
+test('móvil · conserva 899 referencias, revisa la unidad 900 y evita volver a agregarla', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const data = await fixture(page, { extraProducts: 899, maxOrderUnits: 900 })
+  const batches: number[] = []
+  page.on('request', request => {
+    if (request.method() === 'POST' && request.url().endsWith('/rpc/get_public_products_by_ids')) {
+      batches.push(request.postDataJSON().p_product_ids.length)
+    }
+  })
+  await page.goto(shop + '/mi-lista')
+  await data.login()
+  const choose = page.getByRole('checkbox', { name: 'Elegir Arroz' })
+  await choose.check()
+  await expect(page.getByText('901 de 900 unidades')).toBeVisible()
+  const original = await data.readCart()
+  expect(original).toHaveLength(899)
+  await page.getByRole('button', { name: 'Restar · Cantidad de Arroz' }).click()
+  await page.getByRole('button', { name: 'Revisar carrito' }).click()
+  await page.getByRole('button', { name: 'Agregar 1 unidad al carrito' }).click()
+  await expect(page).toHaveURL(new RegExp(shop + '/carrito$'))
+  const confirmed = await data.readCart()
+  expect(confirmed).toHaveLength(900)
+  expect(confirmed.slice(0, 899)).toEqual(original)
+  expect(confirmed[899]).toMatchObject({ productId: product.id, quantity: 1 })
+  await page.goBack()
+  await page.getByRole('button', { name: 'Restar · Cantidad de Arroz' }).click()
+  await expect(page.getByText('Ya tenés 1 en carrito')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Revisar carrito' })).toBeDisabled()
+  expect(await data.readCart()).toEqual(confirmed)
+  expect(batches.length).toBeGreaterThanOrEqual(9)
+  expect(Math.max(...batches)).toBeLessThanOrEqual(100)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
 })

@@ -162,7 +162,7 @@ function fixture() {
         } else if (endpoint === '/rest/v1/order_items' && readable(storeId)) {
           const order = orders.find(candidate => `eq.${candidate.id}` === url.searchParams.get('order_id') && candidate.restaurant_id === storeId)!
           response = [{
-            id: initial(order.id).orderItemId, order_id: order.id, product_id: id(4), product_name_snapshot: 'Caja de guantes',
+            options: [], id: initial(order.id).orderItemId, order_id: order.id, product_id: id(4), product_name_snapshot: 'Caja de guantes',
             product_code_snapshot: 'GUANTE-M', quantity: 3, unit_price_cents: 170000, base_subtotal_cents: 170000,
             pricing_mode_snapshot: 'unit', options_total_unit_cents: 0, line_total_cents: 170000, notes: 'Caja cerrada',
             variant_attributes_snapshot: { Talle: 'M' }, pricing_breakdown_snapshot: { mode: 'unit', unitPriceCents: 170000, baseSubtotalCents: 170000, components: [] },

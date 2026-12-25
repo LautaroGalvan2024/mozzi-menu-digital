@@ -14,6 +14,7 @@ const statusLabels: Record<string, string> = {
 type HistoryView = { edit: HabitDraft } | { review: RepeatTarget }
 
 function OrderCard({ order, open }: { order: OrderSummary; open: (view: HistoryView) => void }) {
+  const [expanded, setExpanded] = useState(false)
   const date = new Intl.DateTimeFormat(order.locale, { dateStyle: 'medium' }).format(new Date(order.createdAt))
   const money = (value: number) => formatMoney(value, order.currencyCode, order.locale)
   return <article className="history-panel" aria-label={`Pedido ${order.displayNumber}`}>
@@ -24,11 +25,11 @@ function OrderCard({ order, open }: { order: OrderSummary; open: (view: HistoryV
       </div>
       <strong>{money(order.totalCents)}</strong>
     </div>
-    <details>
+    <details onToggle={event => setExpanded(event.currentTarget.open)}>
       <summary>Ver productos ({order.items.length})</summary>
-      <ul>{order.items.map((item, index) =>
+      {expanded && <ul>{order.items.map((item, index) =>
         <li className="history-line" key={index}><span>{item.quantity} × {item.name}</span><span>{money(item.lineTotalCents)}</span></li>,
-      )}</ul>
+      )}</ul>}
     </details>
     <div className="history-actions">
       <button type="button" className="button-primary" onClick={() => open({ review: { actionId: order.actionId } })}>Volver a pedir</button>

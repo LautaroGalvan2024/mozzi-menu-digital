@@ -148,12 +148,12 @@ select throws_ok($$select pg_temp.save_list(1,2,jsonb_build_array(pg_temp.line(1
   '22023','STORE_ACCOUNT_INVALID','no client snapshots or notes');
 select throws_ok($$select pg_temp.save_list(1,2,jsonb_build_array(pg_temp.line(100,0)))$$,
   '22023','STORE_ACCOUNT_INVALID','quantity must be positive');
-select throws_ok($$select pg_temp.save_list(1,2,jsonb_build_array(pg_temp.line(100,101)))$$,
+select throws_ok($$select pg_temp.save_list(1,2,jsonb_build_array(pg_temp.line(100,901)))$$,
   '22023','STORE_ACCOUNT_INVALID','line maximum enforced');
 select throws_ok($$select pg_temp.save_list(1,2,(select jsonb_agg(pg_temp.line(n)) from generate_series(100,200) n))$$,
   '22023','STORE_ACCOUNT_INVALID','101 configurations rejected');
-select throws_ok($$select pg_temp.read_list('a',array(select generate_series(100,125)))$$,
-  '22023','STORE_ACCOUNT_INVALID','only 25 cart IDs accepted');
+select throws_ok($$select pg_temp.read_list('a',array(select generate_series(100,1000)))$$,
+  '22023','STORE_ACCOUNT_INVALID','over 900 cart IDs rejected');
 select is(pg_temp.read_list()->>'version','1','rejections do not mutate the original list');
 reset role;
 
@@ -200,7 +200,7 @@ select is(pg_temp.review_list(jsonb_build_array(pg_temp.pick(100,1) || '{"notes"
 select is(pg_temp.review_list(jsonb_build_array(pg_temp.pick(100,100),pg_temp.pick(104,1,'{}',false)),81000,6,array[104]),false,
   '101 units rejected');
 select is(pg_temp.review_list((select jsonb_agg(pg_temp.pick(100,1,'{}',n=1)) from generate_series(1,26) n),
-  26000,6,array[100]),false,'26 lines rejected even with otherwise valid pricing');
+  26000,6,array[100]),true,'26 valid single-unit lines fit the default store capacity');
 update public.products set available=false where id=pg_temp.uid(100);
 select is(pg_temp.review_list(jsonb_build_array(pg_temp.pick(100,2)),1600),false,
   'paused product is not available for cart review even without inventory enforcement');

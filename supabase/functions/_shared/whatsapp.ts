@@ -1,5 +1,6 @@
 import { ApiError } from "./errors.ts";
 import { sanitizeWhatsappText, tryNormalizePhone } from "./normalize.ts";
+import { exceedsMenuCapacity, totalUnits } from "./order-capacity.ts";
 
 export type WhatsappOption = { name: string; priceDeltaCents?: number };
 export type WhatsappItem = {
@@ -43,12 +44,29 @@ export type CanonicalWhatsappOrder = {
   items: readonly WhatsappItem[];
 };
 
-function money(cents: number, currency: string, locale: string): string {
-  return new Intl.NumberFormat(locale, {
-    style: "currency",
-    currency,
-    maximumFractionDigits: 2,
-  }).format(cents / 100);
+// A conservative budget for handing an encoded link to a browser or mobile app.
+// Keep the full receipt available for viewing and copying, even for 900 lines.
+const LINK_BUDGET = 2_000;
+
+function summaryLabel(value: string): string {
+  const chars = Array.from(sanitizeWhatsappText(value));
+  return chars.length > 25 ? chars.slice(0, 24).join("") + "…" : chars.join("");
+}
+
+function orderSummary(order: CanonicalWhatsappOrder, total: string, claimUrl: string): string {
+  return [
+    `*PEDIDO ${sanitizeWhatsappText(order.displayNumber)}*`,
+    summaryLabel(order.restaurantName),
+    `Cliente: ${summaryLabel(order.customerName)} · ${sanitizeWhatsappText(order.customerPhone)}`,
+    order.fulfillmentType === "pickup" ? "Retiro en el local" : "Envío a domicilio",
+    `Pago: ${summaryLabel(order.paymentMethodName)}`,
+    `${order.items.length} ${order.items.length === 1 ? "renglón" : "renglones"} · ${
+      totalUnits(order.items)
+    } unidades`,
+    `*TOTAL: ${total}*`,
+    "Detalle completo en Pedidos de Mozzi.",
+    ...(!order.sellerName ? ["", "✅ *TOMAR PEDIDO*", claimUrl] : []),
+  ].join("\n");
 }
 
 function localDate(isoDate: string, timezone: string, locale: string): string {
@@ -92,6 +110,7 @@ function addressLines(order: CanonicalWhatsappOrder): string[] {
 export function buildWhatsapp(order: CanonicalWhatsappOrder, appBaseUrl: string): {
   phone: string;
   message: string;
+  summary?: string;
   url: string;
   claimUrl: string;
 } {
@@ -115,6 +134,16 @@ export function buildWhatsapp(order: CanonicalWhatsappOrder, appBaseUrl: string)
       claimUrl,
     };
   }
+  const formatter = new Intl.NumberFormat(order.restaurantLocale, {
+    style: "currency",
+    currency: order.currencyCode,
+    maximumFractionDigits: 2,
+  });
+  const money = (cents: number) => {
+    // Avoid losing the last cent on a large order during division by 100.
+    const digits = String(cents).padStart(3, "0");
+    return formatter.format(`${digits.slice(0, -2)}.${digits.slice(-2)}` as `${number}`);
+  };
   const deliveryDate = order.estimatedDeliveryDate?.split("-").reverse().join("/");
   const lines = [
     `*NUEVO PEDIDO ${sanitizeWhatsappText(order.displayNumber)}*`,
@@ -138,31 +167,27 @@ export function buildWhatsapp(order: CanonicalWhatsappOrder, appBaseUrl: string)
     lines.push(`${item.quantity} x ${sanitizeWhatsappText(item.name)}`);
     for (const option of item.options) lines.push(`  - ${sanitizeWhatsappText(option.name)}`);
     if (item.notes) lines.push(`  Nota: ${sanitizeWhatsappText(item.notes)}`);
-    lines.push(`  ${money(item.lineTotalCents, order.currencyCode, order.restaurantLocale)}`);
+    lines.push(`  ${money(item.lineTotalCents)}`);
   }
 
   lines.push(
     "",
-    `Subtotal: ${money(order.subtotalCents, order.currencyCode, order.restaurantLocale)}`,
+    `Subtotal: ${money(order.subtotalCents)}`,
   );
   if (order.discountCents > 0) {
     lines.push(
-      `Descuento: -${money(order.discountCents, order.currencyCode, order.restaurantLocale)}`,
+      `Descuento: -${money(order.discountCents)}`,
     );
   }
   if (order.surchargeCents > 0) {
     lines.push(
-      `Recargo: ${money(order.surchargeCents, order.currencyCode, order.restaurantLocale)}`,
+      `Recargo: ${money(order.surchargeCents)}`,
     );
   }
   lines.push(
-    `Envío: ${
-      order.deliveryFeeCents === 0
-        ? "Sin cargo"
-        : money(order.deliveryFeeCents, order.currencyCode, order.restaurantLocale)
-    }`,
+    `Envío: ${order.deliveryFeeCents === 0 ? "Sin cargo" : money(order.deliveryFeeCents)}`,
   );
-  lines.push("", `*TOTAL: ${money(order.totalCents, order.currencyCode, order.restaurantLocale)}*`);
+  lines.push("", `*TOTAL: ${money(order.totalCents)}*`);
   lines.push("", `Medio de pago: ${sanitizeWhatsappText(order.paymentMethodName)}`);
   if (order.transferAlias) lines.push(`Alias: ${sanitizeWhatsappText(order.transferAlias)}`);
   if (order.paymentInstructions) lines.push(sanitizeWhatsappText(order.paymentInstructions));
@@ -172,10 +197,19 @@ export function buildWhatsapp(order: CanonicalWhatsappOrder, appBaseUrl: string)
   if (!order.sellerName) lines.push("", "✅ *TOMAR PEDIDO*", claimUrl);
 
   const message = lines.join("\n");
-  return {
-    phone: normalizedPhone,
-    message,
-    url: `https://wa.me/${normalizedPhone.slice(1)}?text=${encodeURIComponent(message)}`,
-    claimUrl,
-  };
+  const destination = `https://wa.me/${normalizedPhone.slice(1)}?text=`;
+  const extended = exceedsMenuCapacity(order.items);
+  // Don't allocate an encoded copy of a potentially multi-megabyte receipt.
+  const encoded = extended && message.length > LINK_BUDGET ? "" : encodeURIComponent(message);
+  if (extended && (!encoded || destination.length + encoded.length > LINK_BUDGET)) {
+    const summary = orderSummary(order, money(order.totalCents), claimUrl);
+    return {
+      phone: normalizedPhone,
+      message,
+      summary,
+      url: destination + encodeURIComponent(summary),
+      claimUrl,
+    };
+  }
+  return { phone: normalizedPhone, message, url: destination + encoded, claimUrl };
 }

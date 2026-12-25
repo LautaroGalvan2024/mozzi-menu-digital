@@ -1,29 +1,31 @@
 import { z } from 'zod'
 import { cartProductName } from '../../lib/catalog-presentation'
 import { currentProductPrice } from '../../lib/money'
-import { calculateCartLineTotal, cartLineConfigurationKey } from '../../lib/quantity-pricing'
+import { tryCalculateCartLineTotal, cartLineConfigurationKey } from '../../lib/quantity-pricing'
 import { supabase } from '../../lib/supabase/client'
 import type { CartLine, PublicProduct } from '../../types/domain'
 import { reconcileCartLines } from '../cart/CartProvider'
 import { validateCartLine } from '../cart/cartValidation'
-import { MAX_ORDER_LINES, MAX_ORDER_UNITS } from '../cart/cartOrderLimits'
+import { ABSOLUTE_MAX_UNITS, exceedsOrderLimits, orderLimitsFor } from '../cart/cartOrderLimits'
 import { fetchPublicProductsByIds } from '../public-menu/api'
 
 const amount = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)
 export const sourceSchema = z.object({
   actionId: z.uuid(),
+  maxOrderUnits: z.int().min(1).max(ABSOLUTE_MAX_UNITS).nullish(),
   serverNow: z.iso.datetime({ offset: true }),
   minimumOrderCents: amount,
   currencyCode: z.string().regex(/^[A-Z]{3}$/),
   locale: z.string(),
-  stockCaps: z.array(z.object({ productId: z.uuid(), quantity: z.number().int().nonnegative() })).max(50 + MAX_ORDER_LINES),
+  // The union of a past order and the current cart can contain two full sets of products.
+  stockCaps: z.array(z.object({ productId: z.uuid(), quantity: z.number().int().nonnegative() })).max(2 * ABSOLUTE_MAX_UNITS),
   items: z.array(z.object({
     productId: z.uuid().nullable(),
     name: z.string().min(1).max(160),
-    quantity: z.number().int().min(1).max(100),
+    quantity: z.number().int().min(1).max(ABSOLUTE_MAX_UNITS),
     lineTotalCents: amount,
     optionIds: z.array(z.uuid().nullable()).max(30),
-  })).max(50),
+  })).max(ABSOLUTE_MAX_UNITS),
 })
 export type RepeatSource = z.infer<typeof sourceSchema>
 export type RepeatAccess = { actionId: string; recoveryToken: string; expiresAt: string }
@@ -50,6 +52,8 @@ export function repeatLine(item: RepeatSource['items'][number], product: PublicP
 // Account reads include stock for the complete basket. The temporary guest
 // confirmation only describes its own lines, so it never supplies a basket.
 export function buildRepeatReview(source: RepeatSource, products: readonly PublicProduct[], basket: readonly CartLine[] = []) {
+  const limits = orderLimitsFor(source.maxOrderUnits)
+  const { maxUnits } = limits
   const productById = new Map(products.map(product => [product.id, product]))
   const now = new Date(source.serverNow)
   const stock = new Map(source.stockCaps.map(cap => [cap.productId, cap.quantity]))
@@ -76,9 +80,9 @@ export function buildRepeatReview(source: RepeatSource, products: readonly Publi
     })
   }
   const initialUnits = totalUnits
-  if (totalUnits > MAX_ORDER_UNITS || groups.size > MAX_ORDER_LINES) {
+  if (exceedsOrderLimits(limits, groups.size, totalUnits)) {
     blocked = true
-    notices.push({ name: 'Tu carrito', reason: 'Reducí las cantidades o los renglones antes de combinar.' })
+    notices.push({ name: 'Tu carrito', reason: 'Reducí las cantidades antes de combinar.' })
   }
 
   for (const item of source.items) {
@@ -94,17 +98,15 @@ export function buildRepeatReview(source: RepeatSource, products: readonly Publi
     }
     const key = cartLineConfigurationKey(current)
     const prior = groups.get(key)
-    if (!prior && groups.size >= MAX_ORDER_LINES) {
-      notices.push({ name: item.name, reason: 'Se alcanzó el límite de 25 renglones.' })
-      continue
-    }
     const usedUnits = used.get(product.id) ?? 0
     const remainingStock = (stock.get(product.id) ?? Infinity) - usedUnits
-    const quantity = Math.max(0, Math.min(item.quantity, MAX_ORDER_UNITS - totalUnits, remainingStock))
+    const quantity = Math.max(0, Math.min(item.quantity, maxUnits - totalUnits, remainingStock))
     if (quantity < item.quantity) {
-      const reason = remainingStock < item.quantity && remainingStock <= MAX_ORDER_UNITS - totalUnits
+      const limit = `${maxUnits} ${maxUnits === 1 ? 'unidad' : 'unidades'}`
+      // The server also bounds stock by the order capacity to avoid disclosing inventory.
+      const reason = remainingStock < maxUnits - totalUnits
         ? (quantity ? `Disponibilidad actual: se incluyen ${quantity} de ${item.quantity} unidades.` : 'No quedan unidades para este renglón.')
-        : (quantity ? `Límite de 100 unidades: se incluyen ${quantity} de ${item.quantity}.` : 'Se alcanzó el límite de 100 unidades.')
+        : (quantity ? `Límite de ${limit}: se incluyen ${quantity} de ${item.quantity}.` : `Se alcanzó el límite de ${limit}.`)
       notices.push({ name: item.name, reason })
     }
     if (quantity <= 0) continue
@@ -118,13 +120,20 @@ export function buildRepeatReview(source: RepeatSource, products: readonly Publi
     totalUnits += quantity
   }
 
-  const rows = [...groups.values()].map(row => ({
-    ...row, total: calculateCartLineTotal(row.line),
-    onOffer: row.line.unitPriceCents < (productById.get(row.line.productId)?.basePriceCents ?? 0),
-  }))
+  const overflow = 'El importe supera el máximo admitido. Reducí las cantidades antes de continuar.'
+  const rows = [...groups.values()].map(row => {
+    const total = tryCalculateCartLineTotal(row.line)
+    if (total === null) throw new Error(overflow)
+    return {
+      ...row, total,
+      onOffer: row.line.unitPriceCents < (productById.get(row.line.productId)?.basePriceCents ?? 0),
+    }
+  })
+  const subtotal = rows.reduce((sum, row) => sum + row.total, 0)
+  if (!Number.isSafeInteger(subtotal)) throw new Error(overflow)
   return {
     rows, notices, totalUnits, blocked, addedUnits: totalUnits - initialUnits,
-    subtotal: rows.reduce((sum, row) => sum + row.total, 0),
+    subtotal,
     minimum: source.minimumOrderCents,
     currency: source.currencyCode,
     locale: source.locale,
