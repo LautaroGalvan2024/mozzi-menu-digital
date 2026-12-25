@@ -111,7 +111,7 @@ El trigger `orders_controlled_mutations` rechaza `UPDATE` fuera de una operació
 
 Los IDs originales se conservan cuando existen, pero editar o dar de baja el catálogo no altera la representación histórica. `order_items` y `order_item_options` son append-only.
 
-Antes de calcular, `create_order_transaction` canonicaliza líneas con el mismo producto, conjunto de opciones y observaciones recortadas. La cantidad resultante admite hasta 100 unidades —el mismo máximo global del pedido— para que el precio no dependa de cómo el cliente haya fragmentado el carrito; variedades u observaciones distintas conservan líneas separadas.
+Antes de calcular, `create_order_transaction` canonicaliza líneas con el mismo producto, conjunto de opciones y observaciones recortadas. El cálculo se aplica a la cantidad consolidada. Variedades u observaciones distintas conservan líneas separadas. La tienda valida la suma de todas las unidades contra `private.commerce_workflow_flags.store_max_units` (1 a 900 por comercio, 100 si falta). La carta conserva 25 renglones y 100 unidades. [Contrato y transición](carrito-unidades.md).
 
 ### Timeline y auditoría
 

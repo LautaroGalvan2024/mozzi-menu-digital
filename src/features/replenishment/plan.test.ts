@@ -57,12 +57,12 @@ describe('weekly replenishment', () => {
     expect(reviewedLines(plan)).toEqual([])
   })
 
-  it('counts the unannotated addition as a new line at the order limit', () => {
+  it('allows an unannotated 26th line in the default store capacity', () => {
     const basket = Array.from({ length: 25 }, (_, n) => ({ ...cartLine(1), notes: String(n), key: id(600 + n) }))
     const plan = buildListPlan(snapshot(), basket, target(26))
-    expect(plan).toMatchObject({ addedUnits: 1, totalUnits: 26, lineCount: 26, blocked: true })
+    expect(plan).toMatchObject({ addedUnits: 1, totalUnits: 26, lineCount: 26, blocked: false })
     expect(plan.rows[0]?.addsLine).toBe(true)
-    expect(reviewedLines(plan)).toEqual([])
+    expect(reviewedLines(plan)).toHaveLength(26)
   })
 
   it('keeps variants and notes separate and shares inventory across options of one SKU', () => {
@@ -107,6 +107,14 @@ describe('weekly replenishment', () => {
     }
   })
 
+  it('reports capacity, not a stock shortage, when inventory is masked by the store limit', () => {
+    const list = snapshot([item(1, 300)], [product(1)], stock(100))
+    const plan = buildListPlan(list, [], target(300))
+    expect(plan.rows[0]?.cap).toBeNull()
+    expect(plan.issues).toEqual(['Son 300 unidades. Elegí hasta 100 por pedido.'])
+    expect(reviewedLines(plan)).toEqual([])
+  })
+
   it('blocks unavailable cart items, missing selections and paused stores', () => {
     const list = snapshot()
     expect(buildListPlan(list, [cartLine(42)], target(6)).blocked).toBe(true)
@@ -145,12 +153,74 @@ describe('weekly replenishment', () => {
     const ok = buildListPlan(list, basket, choose(25))
     expect(ok.rows).toHaveLength(80)
     expect(ok).toMatchObject({ blocked: false, totalUnits: 100, addedUnits: 98, lineCount: 25 })
-    const excessLine = buildListPlan(list, [], Object.fromEntries(Object.keys(choose(26)).map(key => [key, 1])))
-    expect(excessLine).toMatchObject({ blocked: true, totalUnits: 26, lineCount: 26 })
+    const extraLine = buildListPlan(list, [], Object.fromEntries(Object.keys(choose(26)).map(key => [key, 1])))
+    expect(extraLine).toMatchObject({ blocked: false, totalUnits: 26, lineCount: 26 })
     const excessUnit = buildListPlan(list, basket, { ...choose(25), ...target(5) })
     expect(excessUnit).toMatchObject({ blocked: true, totalUnits: 101, lineCount: 25 })
-    for (const invalid of [excessLine, excessUnit, buildListPlan(list, [], choose(80))]) expect(reviewedLines(invalid)).toEqual([])
+    for (const invalid of [excessUnit, buildListPlan(list, [], choose(80))]) expect(reviewedLines(invalid)).toEqual([])
     expect(basket).toEqual([cartLine(1, 2)])
+  })
+
+  it('adds one reference to 899 existing ones, preserving all keys on a repeat and rejecting a 901st unit', () => {
+    const basket = Array.from({ length: 899 }, (_, i) => cartLine(i + 2))
+    const list = snapshot([item(1)], Array.from({ length: 900 }, (_, i) => product(i + 1)))
+    list.source.maxOrderUnits = 900
+    const plan = buildListPlan(list, basket, target(1))
+    expect(plan).toMatchObject({ totalUnits: 900, lineCount: 900, addedUnits: 1, blocked: false, subtotal: 900000 })
+    const applied = reviewedLines(plan)
+    expect(applied).toHaveLength(900)
+    expect(applied.slice(0, 899).map(line => line.key)).toEqual(basket.map(line => line.key))
+    expect(buildListPlan(list, applied, target(1)).addedUnits).toBe(0)
+    const tooMany = buildListPlan(list, applied, target(2))
+    expect(tooMany).toMatchObject({ totalUnits: 901, lineCount: 900, blocked: true })
+    expect(reviewedLines(tooMany)).toEqual([])
+  })
+
+  it('combines 100 saved products with the 200 in the cart, rejects unit 301 without a partial apply', () => {
+    const basket = Array.from({ length: 200 }, (_, i) => cartLine(101 + i))
+    const saved = Array.from({ length: 100 }, (_, i) => item(i + 1))
+    const list = snapshot(saved, Array.from({ length: 300 }, (_, i) => product(i + 1)))
+    list.source.maxOrderUnits = 300
+    const selection = Object.fromEntries(saved.map(row => [listItemKey(row), 1]))
+    const plan = buildListPlan(list, basket, selection)
+    expect(plan).toMatchObject({ totalUnits: 300, lineCount: 300, addedUnits: 100, blocked: false, issues: [] })
+    const lines = reviewedLines(plan)
+    expect(lines).toHaveLength(300)
+    expect(buildListPlan(list, lines, selection).addedUnits).toBe(0)
+    const extra = buildListPlan(list, basket, { ...selection, ...target(2) })
+    expect(extra).toMatchObject({ totalUnits: 301, lineCount: 300, blocked: true, issues: ['Son 301 unidades. Elegí hasta 300 por pedido.'] })
+    expect(reviewedLines(extra)).toEqual([])
+    expect(basket).toHaveLength(200)
+  })
+
+  it('keeps 300 saved units editable after a limit reduction and requires a smaller weekly target', () => {
+    const list = snapshot([item(1, 300)])
+    list.source.maxOrderUnits = 65
+    const plan = buildListPlan(list, [], target(300))
+    expect(plan.rows[0]).toMatchObject({ issue: null, target: 300 })
+    expect(plan.blocked).toBe(true)
+    expect(buildListPlan(list, [cartLine(1, 45)], target(65))).toMatchObject({ blocked: false, addedUnits: 20 })
+    expect(list.source.items[0]?.quantity).toBe(300)
+  })
+
+  it('keeps an excessive quote editable without displaying an unsafe amount or applying partial changes', () => {
+    const options = Array.from({ length: 10 }, (_, i) => ({
+      id: id(100 + i), name: 'Extra ' + i, sortOrder: i, priceDeltaCents: 1_000_000_000_000,
+    }))
+    const productWithExtras = product(1, {
+      basePriceCents: 1_000_000_000_000,
+      optionGroups: [{ id: id(50), name: 'Extras', sortOrder: 1, required: false, minSelect: 0, maxSelect: 10, options }],
+    })
+    const saved = item(1, 1, options.map(option => option.id))
+    const list = snapshot([saved], [productWithExtras])
+    list.source.maxOrderUnits = 900
+    const key = listItemKey(saved)
+    const high = buildListPlan(list, [], { [key]: 900 })
+    expect(high.blocked).toBe(true)
+    expect(high.issues.join()).toContain('importe supera')
+    expect(high.rows[0]).toMatchObject({ target: 900, issue: null, total: null })
+    expect(reviewedLines(high)).toEqual([])
+    expect(buildListPlan(list, [], { [key]: 1 })).toMatchObject({ blocked: false, subtotal: 11_000_000_000_000 })
   })
 
   it('deduplicates imported configurations independently of option order and discards personal notes', () => {

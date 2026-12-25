@@ -1,6 +1,6 @@
 import { AlertCircle, ArrowRight, ChevronDown, Pencil } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { MAX_ORDER_LINES, MAX_ORDER_UNITS } from '../cart/cartOrderLimits'
+import { exceedsOrderLimits } from '../cart/cartOrderLimits'
 import { byCategory, difference, ListHeading, listMoney, ListQuantity, ListSearch, PricingDetail, ProductIdentity, type ListState } from './ListControls'
 import type { ListRow } from './plan'
 
@@ -37,7 +37,8 @@ function SelectionRow({ row, checked, money, setTarget, alternatives }: {
       <ProductIdentity name={name} product={product} options={row.optionNames}>
         {issue ? <small className="repl-warning">{issue}</small>
           : <>
-            {total !== null && <span className="repl-price">{Math.max(target, inCart)} por {money(total)}</span>}
+            {total === null ? <small className="repl-warning">Importe demasiado alto. Reducí la cantidad.</small>
+              : <span className="repl-price">{Math.max(target, inCart)} por {money(total)}</span>}
             <PricingDetail row={row} />
             {row.priceChanged && <small>Al guardar, {item.quantity} por {money(row.previousTotal)}</small>}
           </>}
@@ -89,18 +90,14 @@ function FilterBar({ list, filter, category, choose, chooseCategory }: {
 
 function Limits({ list, showNew }: { list: ListState; showNew: () => void }) {
   const { plan, rows } = list
-  const excessLines = plan.lineCount - MAX_ORDER_LINES
-  const excessUnits = plan.totalUnits - MAX_ORDER_UNITS
+  const { maxUnits } = plan.limits
+  const excessUnits = plan.totalUnits - maxUnits
   const newLines = rows.filter(row => row.addsLine).length
   return <div className="repl-message is-warning">
     <strong>Ajustá tu selección</strong>
-    <p role="status">{excessLines > 0 ? `Te pasás por ${excessLines} ${excessLines === 1 ? 'renglón' : 'renglones'}.` : ''}
-      {excessUnits > 0 ? (excessUnits === 1 ? ' Sobra 1 unidad.' : ` Sobran ${excessUnits} unidades.`) : ''} Tu carrito sigue igual.</p>
-    <div className="repl-limits">
-      <label>Renglones · {plan.lineCount} de {MAX_ORDER_LINES}<progress value={plan.lineCount} max={MAX_ORDER_LINES} /></label>
-      <label>Unidades · {plan.totalUnits} de {MAX_ORDER_UNITS}<progress value={plan.totalUnits} max={MAX_ORDER_UNITS} /></label>
-    </div>
-    {excessLines > 0 && newLines > 0 && <button type="button" className="repl-link" onClick={showNew}>
+    <p role="status">{excessUnits === 1 ? 'Sobra 1 unidad.' : `Sobran ${excessUnits} unidades.`} Tu carrito sigue igual.</p>
+    <label className="repl-limits">Unidades · {plan.totalUnits} de {maxUnits}<progress value={plan.totalUnits} max={maxUnits} /></label>
+    {newLines > 0 && <button type="button" className="repl-link" onClick={showNew}>
       Ver {newLines} {newLines === 1 ? 'producto nuevo' : 'productos nuevos'}
     </button>}
   </div>
@@ -114,7 +111,8 @@ export function WeeklySelection({ list, edit, preview }: Props) {
   const [announcement, setAnnouncement] = useState('')
   const money = listMoney(plan)
   const picked = Object.keys(selection).length
-  const over = plan.lineCount > MAX_ORDER_LINES || plan.totalUnits > MAX_ORDER_UNITS
+  const { maxUnits } = plan.limits
+  const over = exceedsOrderLimits(plan.limits, plan.lineCount, plan.totalUnits)
   const currentCategory = categories.some(entry => entry.id === category) && rows.some(row => row.category?.id === category) ? category : ''
   const groups = useMemo(() => {
     const tokens = normalize(search).split(/\s+/)
@@ -189,13 +187,13 @@ export function WeeklySelection({ list, edit, preview }: Props) {
         <h2>Esta semana</h2>
         <dl className="repl-breakdown">
           <div><dt>Elegidos</dt><dd>{picked} de {rows.length}</dd></div>
-          <div><dt>Carrito actual</dt><dd>{money(plan.cartSubtotal)}</dd></div>
-          <div><dt>Renglones</dt><dd>{plan.lineCount} / {MAX_ORDER_LINES}</dd></div>
-          <div><dt>Unidades</dt><dd>{plan.totalUnits} / {MAX_ORDER_UNITS}</dd></div>
+          <div><dt>Carrito actual</dt><dd>{plan.cartSubtotal === null ? 'Revisá el importe' : money(plan.cartSubtotal)}</dd></div>
+          <div><dt>Renglones</dt><dd>{plan.lineCount}</dd></div>
+          <div><dt>Unidades</dt><dd>{plan.totalUnits} / {maxUnits}</dd></div>
         </dl>
         <div className="repl-between repl-summary-line" role="status">
-          {plan.blocked && (picked > 0 || over) ? <span className="repl-warning">{over
-            ? `${plan.lineCount} de ${MAX_ORDER_LINES} renglones · ${plan.totalUnits} de ${MAX_ORDER_UNITS} unidades` : 'Revisá los productos marcados'}</span>
+          {plan.cartSubtotal === null || (plan.blocked && (picked > 0 || over)) ? <span className="repl-warning">{over
+            ? `${plan.totalUnits} de ${maxUnits} ${maxUnits === 1 ? 'unidad' : 'unidades'}` : 'Revisá los productos marcados'}</span>
             : !picked ? <span>Elegí productos para empezar</span>
             : !plan.addedUnits ? <span>Ya tenés esas cantidades en tu carrito</span>
             : <><span>Sumás {plan.addedUnits} {plan.addedUnits === 1 ? 'unidad' : 'unidades'}</span>

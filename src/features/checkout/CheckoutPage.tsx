@@ -17,11 +17,13 @@ import { env } from '../../lib/env'
 import { formatMoney, serializableCents } from '../../lib/money'
 import { responsiveAssetUrls } from '../../lib/images/responsive'
 import { estimateAdjustment } from '../../lib/orders'
-import { saveOrderRecovery } from '../../lib/order-recovery'
-import { calculateCartLineTotal } from '../../lib/quantity-pricing'
+import { confirmationState, saveOrderRecovery } from '../../lib/order-recovery'
+import { tryCalculateCartLineTotal } from '../../lib/quantity-pricing'
 import { supabase } from '../../lib/supabase/client'
 import { checkoutSchema, generatedOrderSchema, type CheckoutValues } from '../../lib/validation/schemas'
 import type { CartLine, GeneratedOrder } from '../../types/domain'
+import { describeOrderLimits, exceedsOrderLimits, MENU_ORDER_LIMITS, orderLimitsFor } from '../cart/cartOrderLimits'
+import { CartStorageWarning } from '../cart/CartStorageWarning'
 import { useCart } from '../cart/CartProvider'
 import { validateCartLines } from '../cart/cartValidation'
 import { DeliveryEstimate } from '../delivery/DeliveryEstimate'
@@ -53,6 +55,8 @@ const emptyCheckoutValues: CheckoutValues = {
 }
 
 const publicOrderErrors: Readonly<Record<string, string>> = {
+  ORDER_CAPACITY_EXCEEDED: 'El pedido supera el máximo de la tienda. Revisá las cantidades en el carrito.',
+  ORDER_AMOUNT_EXCEEDED: 'El importe del pedido es demasiado alto. Revisá los productos y las cantidades.',
   STORE_SESSION_INVALID: 'Tu sesión venció. Ingresá otra vez para guardar este pedido.',
   STORE_ACCOUNT_DISABLED: 'Mis pedidos ya no está disponible. Podés seguir como invitado.',
   SELLER_NOT_AVAILABLE: 'Ese vendedor ya no está disponible. Volvé a confirmar para comprar directamente al comercio.',
@@ -176,7 +180,9 @@ export function CheckoutPage() {
   const adjustment = selectedPayment ? estimateAdjustment(selectedPayment, subtotalCents, deliveryFee) : 0
   const estimatedTotal = serializableCents(BigInt(subtotalCents) + BigInt(deliveryFee) + BigInt(adjustment))
   const lineIssues = useMemo(() => validateCartLines(cart.lines, menu.data?.categories.flatMap(category => category.products) ?? []), [cart.lines, menu.data])
-  const invalidCart = [...lineIssues.values()].some(issues => issues.length > 0)
+  const invalidCart = cart.amountInvalid || [...lineIssues.values()].some(issues => issues.length > 0)
+  const limits = channel === 'store' ? orderLimitsFor(menu.data?.restaurant.maxOrderUnits) : MENU_ORDER_LIMITS
+  const overCapacity = exceedsOrderLimits(limits, cart.lines.length, cart.itemCount)
   const eligible = useMemo(() => {
     if (!menu.data || menu.isFetching || menu.refreshError || invalidCart) return false
     const zoneMinimum = fulfillmentType === 'delivery' ? selectedZone?.minimumOrderCents ?? 0 : 0
@@ -187,8 +193,8 @@ export function CheckoutPage() {
       : menu.data.restaurant.deliveryEnabled && Boolean(selectedZone)
     const acceptsOrders = menu.data.restaurant.acceptsOrders ?? menu.data.restaurant.isOpen
     const paymentReady = checkoutMode === 'online' ? channel === 'store' && menu.data.restaurant.storeCheckoutOnlineEnabled === true : Boolean(selectedPayment) && (channel === 'menu' || menu.data.restaurant.storeCheckoutWhatsappEnabled !== false)
-    return acceptsOrders && paymentReady && fulfillmentReady && cart.subtotalCents >= minimum && cart.itemCount <= 100 && cart.lines.length <= 25 && antiSpamReady
-  }, [cart.itemCount, cart.lines.length, cart.subtotalCents, fulfillmentType, invalidCart, menu.data, menu.isFetching, menu.refreshError, selectedPayment, selectedZone, turnstileToken, checkoutMode, channel])
+    return acceptsOrders && paymentReady && fulfillmentReady && cart.subtotalCents >= minimum && !overCapacity && antiSpamReady
+  }, [overCapacity, cart.subtotalCents, fulfillmentType, invalidCart, menu.data, menu.isFetching, menu.refreshError, selectedPayment, selectedZone, turnstileToken, checkoutMode, channel])
 
   const autofilledName = useRef<string | null>(null)
   useEffect(() => {
@@ -213,8 +219,13 @@ export function CheckoutPage() {
   if (menu.isLoading) return <LoadingScreen label="Revalidando el menú…" />
   if (!menu.data) return <main className={`page-shell py-16 ${channel === 'menu' ? 'menu-experience menu-state' : ''}`}><ErrorPanel>No pudimos cargar los datos necesarios para confirmar.</ErrorPanel></main>
   if (cart.restaurantSlug !== menu.data.restaurant.slug || (cart.channel ?? 'menu') !== channel) return <LoadingScreen label="Recuperando tu carrito…" />
-  if (cart.lines.length === 0 && !pending) return <Navigate to={commercePath(restaurantSlug ?? '', channel, '/carrito')} replace />
+  if ((cart.lines.length === 0 || cart.amountInvalid) && !pending) return <Navigate to={commercePath(restaurantSlug ?? '', channel, '/carrito')} replace />
   const restaurant = menu.data.restaurant
+
+  const linePrice = (line: CartLine) => {
+    const amount = tryCalculateCartLineTotal(line)
+    return amount === null ? 'Revisá el importe' : formatMoney(amount, restaurant.currencyCode, restaurant.locale)
+  }
 
   const send = async (values: CheckoutValues) => {
     if (busy.current) return
@@ -223,6 +234,7 @@ export function CheckoutPage() {
     setServerError(null)
     let requestSent = false
     try {
+      if (!pending && overCapacity) { setServerError(describeOrderLimits(limits)); return }
       if (!pending && invalidCart) { setServerError('El carrito tiene productos u opciones que requieren revisión. Volvé al carrito para reconfigurarlos.'); return }
       if (!pending && !eligible) { setServerError('El comercio está cerrado o el pedido no alcanza el mínimo.'); return }
       if (env.isTurnstileConfigured && !turnstileToken) { setServerError(publicOrderErrors.CAPTCHA_REQUIRED!); return }
@@ -267,6 +279,7 @@ export function CheckoutPage() {
                 mountedAttempt.current = null
                 setLocked(false)
                 setPending(false)
+                if (code === 'ORDER_CAPACITY_EXCEEDED') void menu.refresh()
                 if (code === 'SELLER_NOT_AVAILABLE') sellerReferral.clear()
               }
             }
@@ -294,7 +307,7 @@ export function CheckoutPage() {
       // Clear the active cart early only when this device can recover the receipt.
       if (saveOrderRecovery(restaurant.slug, generated, channel)) cart.clear()
       try { clearCheckoutAttempt(restaurant.slug, channel) } catch { /* Confirmed response is still safe to show. */ }
-      await navigate(commercePath(restaurant.slug, channel, '/pedido-generado'), { state: generated, replace: true })
+      await navigate(commercePath(restaurant.slug, channel, '/pedido-generado'), { state: confirmationState(restaurant.slug, channel, generated), replace: true })
     } catch (error) {
       setServerError(requestSent ? 'No pudimos confirmar si el pedido se creó. Reintentá el mismo pedido o consultá al comercio.' : error instanceof Error ? error.message : 'No pudimos preparar el pedido. No se envió.')
     } finally {
@@ -327,21 +340,28 @@ export function CheckoutPage() {
     ><div className={`page-shell max-w-5xl ${channel === 'store' ? 'store-purchase-shell' : ''}`}>
       {channel === 'menu' ? <MenuIdentity restaurant={restaurant} /> : null}
       <Link to={commercePath(restaurant.slug, channel, '/carrito')} className={`inline-flex min-h-11 items-center gap-2 rounded-lg text-sm font-semibold text-stone-600 ${channel === 'store' ? 'store-purchase-back' : ''}`}><ArrowLeft className="h-4 w-4" aria-hidden />Volver al carrito</Link>{channel === 'store' ? <StorePurchaseSteps slug={restaurant.slug} current={2} /> : null}<div className={`mt-5 ${channel === 'store' ? 'store-purchase-heading' : ''}`}><h1 className="font-display text-3xl font-bold tracking-tight sm:text-4xl">Finalizar pedido</h1><p className="mt-2 text-stone-600">{channel === 'store' ? 'Revisá el total y elegí cómo recibir y pagar tu pedido.' : 'Completá tus datos y elegí cómo recibir y pagar tu pedido.'}</p></div>
+      {!pending && cart.storageWarning && <CartStorageWarning />}
       {pending ? <section className="form-card mt-5 border border-amber-300" aria-label="Pedido pendiente de recuperar"><h2 className="font-semibold">Hay un intento pendiente de confirmar</h2><p className="mt-2 text-sm">{locked ? 'Conservamos los datos enviados. Recuperá el mismo pedido aunque haya pasado tiempo; el reintento no genera otro.' : 'Volvé a ingresar los mismos datos de tu compra para recuperar ese pedido. No guardamos tus datos personales en este dispositivo.'}</p><p className="mt-2 text-sm">Si ya no recordás los datos o querés cambiarlos, <a className="underline" href={`https://wa.me/${restaurant.whatsappPhone.replace(/\D/g, '')}`} target="_blank" rel="noreferrer">consultá al comercio</a> antes de comenzar otro pedido.</p><label className="mt-3 flex items-start gap-2 text-sm"><input type="checkbox" checked={absenceConfirmed} disabled={sending} onChange={(event) => setAbsenceConfirmed(event.target.checked)} />Ya confirmé con el comercio que el pedido anterior no existe.</label><button type="button" className="button-secondary mt-3" disabled={!absenceConfirmed || sending} onClick={startAnother}>Iniciar otro intento</button></section> : null}
       {!pending && sellerReferral.seller ? <p className="mt-4 text-sm">Te atiende <strong>{sellerReferral.seller.name}</strong>.</p> : null}
       {!pending && Boolean(cart.priceChanges?.length) ? <p className="mt-3 rounded-xl bg-amber-50 p-3 text-sm text-amber-950" role="status">Cambió el precio de {cart.priceChanges.join(', ')}. Revisá los importes actualizados antes de confirmar.</p> : null}
       {!pending && menu.isFetching ? <p className="mt-4 text-sm" role="status">Actualizando precios y disponibilidad…</p> : null}
+      {!pending && overCapacity && <p className="form-error mt-4" role="alert">
+        {describeOrderLimits(limits)} Tenés {cart.itemCount} unidades.{' '}
+        <Link className="font-semibold underline" to={commercePath(restaurant.slug, channel, '/carrito')}>Ajustar carrito</Link>
+      </p>}
       {!pending && menu.refreshError ? <p className="form-error mt-4" role="alert">No pudimos actualizar el catálogo. <button className="underline" onClick={() => void menu.refresh()}>Volver a intentar</button></p> : null}
       {channel === 'store' && <CheckoutAccount guest={guest} onGuest={setGuest} locked={locked || sending} sending={sending} />}
-      <form className="mt-7 grid gap-6 lg:grid-cols-[minmax(0,1fr)_350px]" onSubmit={(event) => { if (locked) { event.preventDefault(); void send(form.getValues()) } else void submit(event) }} noValidate><div className="min-w-0 space-y-5"><fieldset disabled={locked || sending} className="space-y-5"><section className="form-card"><h2 className="form-card-title">{channel === 'store' ? 'Tu compra' : 'Productos y opciones'}</h2><ul className={channel === 'store' ? 'store-checkout-products mt-4' : 'mt-4 space-y-4'}>{(mountedAttempt.current?.summary ?? cart.lines).map(line => {
-        if (channel !== 'store') return <li key={line.key}><div className="flex justify-between gap-3"><strong>{line.quantity} × {line.productName}</strong><span>{formatMoney(calculateCartLineTotal(line), restaurant.currencyCode, restaurant.locale)}</span></div>{line.selectedOptions.length ? <p className="text-sm text-stone-600">{line.selectedOptions.map(option => option.name).join(' · ')}</p> : null}{line.notes ? <p className="text-sm italic text-stone-600">{line.notes}</p> : null}{!pending ? (lineIssues.get(line.key) ?? []).map((issue, index) => <p className="mt-1 text-sm text-amber-800" key={index}>{issue.message}</p>) : null}</li>
+      <form className="mt-7 grid gap-6 lg:grid-cols-[minmax(0,1fr)_350px]" onSubmit={(event) => { if (locked) { event.preventDefault(); void send(form.getValues()) } else void submit(event) }} noValidate><div className="min-w-0 space-y-5"><fieldset disabled={locked || sending} className="space-y-5"><section className="form-card"><h2 className="form-card-title">{channel === 'store' ? 'Tu compra' : 'Productos y opciones'}</h2>
+        {channel === 'store' && !pending && cart.lines.length > 25 && <a href="#buyer-information" className="inline-flex min-h-11 items-center text-sm font-semibold underline">Ir a tus datos · {cart.itemCount} unidades</a>}
+        <ul className={channel === 'store' ? 'store-checkout-products mt-4' : 'mt-4 space-y-4'}>{(mountedAttempt.current?.summary ?? cart.lines).map(line => {
+        if (channel !== 'store') return <li key={line.key}><div className="flex justify-between gap-3"><strong>{line.quantity} × {line.productName}</strong><span>{linePrice(line)}</span></div>{line.selectedOptions.length ? <p className="text-sm text-stone-600">{line.selectedOptions.map(option => option.name).join(' · ')}</p> : null}{line.notes ? <p className="text-sm italic text-stone-600">{line.notes}</p> : null}{!pending ? (lineIssues.get(line.key) ?? []).map((issue, index) => <p className="mt-1 text-sm text-amber-800" key={index}>{issue.message}</p>) : null}</li>
         const image = responsiveAssetUrls(line.productImagePath)
         return <li className="store-checkout-product" key={line.key}>
           <div className="store-checkout-product-image" aria-hidden>{image.src ? <img src={image.src} srcSet={image.srcSet} sizes="56px" loading="lazy" decoding="async" alt="" /> : <Package />}</div>
           <div className="min-w-0"><strong className="block text-sm leading-5">{line.quantity} × {line.productName}</strong>{line.selectedOptions.length ? <p className="mt-1 text-xs leading-5 text-stone-600">{line.selectedOptions.map(option => option.name).join(' · ')}</p> : null}{line.notes ? <p className="mt-1 text-xs italic text-stone-600">{line.notes}</p> : null}{!pending ? (lineIssues.get(line.key) ?? []).map((issue, index) => <p className="mt-1 text-xs text-amber-800" key={index}>{issue.message}</p>) : null}</div>
-          <span className="store-checkout-product-price text-sm font-bold">{formatMoney(calculateCartLineTotal(line), restaurant.currencyCode, restaurant.locale)}</span>
+          <span className="store-checkout-product-price text-sm font-bold">{linePrice(line)}</span>
         </li>
-      })}</ul>{invalidCart && !pending ? <Link className="mt-3 inline-block font-semibold underline" to={commercePath(restaurant.slug, channel, '/carrito')}>Revisar productos del carrito</Link> : null}</section><section className="form-card"><h2 className="form-card-title">Tus datos</h2>{channel === 'store' && !customer ? <p className="mt-1 text-xs leading-5 text-stone-500">No necesitás crear una cuenta.</p> : null}<div className="mt-4 grid gap-4 sm:grid-cols-2"><label className="field"><span>Nombre y apellido</span><input autoComplete="name" {...form.register('customerName')} />{form.formState.errors.customerName ? <small>{form.formState.errors.customerName.message}</small> : null}</label><label className="field"><span>Teléfono</span><input type="tel" inputMode="tel" autoComplete="tel" placeholder="Ej.: +54 9 11 2345 6789" aria-describedby="checkout-phone-help" {...form.register('customerPhone')} />{form.formState.errors.customerPhone ? <small>{form.formState.errors.customerPhone.message}</small> : null}</label></div><p id="checkout-phone-help" className="mt-3 text-xs leading-5 text-stone-600">Ingresá tu número de WhatsApp con código de país y de área. El comercio lo usará para coordinar los detalles de tu pedido.</p></section>
+      })}</ul>{invalidCart && !pending ? <Link className="mt-3 inline-block font-semibold underline" to={commercePath(restaurant.slug, channel, '/carrito')}>Revisar productos del carrito</Link> : null}</section><section className="form-card" id="buyer-information" tabIndex={-1}><h2 className="form-card-title">Tus datos</h2>{channel === 'store' && !customer ? <p className="mt-1 text-xs leading-5 text-stone-500">No necesitás crear una cuenta.</p> : null}<div className="mt-4 grid gap-4 sm:grid-cols-2"><label className="field"><span>Nombre y apellido</span><input autoComplete="name" {...form.register('customerName')} />{form.formState.errors.customerName ? <small>{form.formState.errors.customerName.message}</small> : null}</label><label className="field"><span>Teléfono</span><input type="tel" inputMode="tel" autoComplete="tel" placeholder="Ej.: +54 9 11 2345 6789" aria-describedby="checkout-phone-help" {...form.register('customerPhone')} />{form.formState.errors.customerPhone ? <small>{form.formState.errors.customerPhone.message}</small> : null}</label></div><p id="checkout-phone-help" className="mt-3 text-xs leading-5 text-stone-600">Ingresá tu número de WhatsApp con código de país y de área. El comercio lo usará para coordinar los detalles de tu pedido.</p></section>
         <section className="form-card"><h2 className="form-card-title">¿Cómo lo recibís?</h2><div className="mt-4 grid gap-3 sm:grid-cols-2">{restaurant.pickupEnabled ? <label className={`choice-card ${fulfillmentType === 'pickup' ? 'choice-card-selected' : ''}`}><input className="sr-only" type="radio" value="pickup" {...form.register('fulfillmentType')} /><Store aria-hidden /><span><strong>Retiro</strong><small>{restaurant.address}</small></span>{fulfillmentType === 'pickup' ? <Check className="ml-auto" aria-hidden /> : null}</label> : null}{restaurant.deliveryEnabled ? <label className={`choice-card ${fulfillmentType === 'delivery' ? 'choice-card-selected' : ''}`}><input className="sr-only" type="radio" value="delivery" {...form.register('fulfillmentType')} /><Bike aria-hidden /><span><strong>Envío</strong><small>Elegí tu zona</small></span>{fulfillmentType === 'delivery' ? <Check className="ml-auto" aria-hidden /> : null}</label> : null}</div>
         {fulfillmentType === 'delivery' ? <div className="mt-5 grid gap-4 sm:grid-cols-2"><label className="field sm:col-span-2"><span>Zona</span><select {...form.register('deliveryZoneId')}><option value="">Seleccionar</option>{menu.data.deliveryZones.map((zone) => <option key={zone.id} value={zone.id}>{zone.name} · {formatMoney(zone.deliveryFeeCents, restaurant.currencyCode, restaurant.locale)}</option>)}</select>{form.formState.errors.deliveryZoneId ? <small>{form.formState.errors.deliveryZoneId.message}</small> : null}</label><label className="field sm:col-span-2"><span>Dirección</span><input autoComplete="street-address" {...form.register('address')} />{form.formState.errors.address ? <small>{form.formState.errors.address.message}</small> : null}</label><label className="field"><span>Ciudad</span><input autoComplete="address-level2" {...form.register('city')} />{form.formState.errors.city ? <small>{form.formState.errors.city.message}</small> : null}</label>{channel === 'store' ? <details className="store-checkout-secondary"><summary>Agregar piso, departamento o referencia <ChevronDown aria-hidden /></summary><div className="mt-3 grid gap-4 sm:grid-cols-2"><label className="field sm:col-span-2"><span>Barrio</span><input {...form.register('neighborhood')} /></label><label className="field"><span>Piso</span><input {...form.register('floor')} /></label><label className="field"><span>Departamento</span><input {...form.register('apartment')} /></label><label className="field sm:col-span-2"><span>Referencia</span><input {...form.register('reference')} /></label></div></details> : <><label className="field"><span>Barrio</span><input {...form.register('neighborhood')} /></label><label className="field"><span>Piso</span><input {...form.register('floor')} /></label><label className="field"><span>Departamento</span><input {...form.register('apartment')} /></label><label className="field sm:col-span-2"><span>Referencia</span><input {...form.register('reference')} /></label></>}</div> : null}</section>
         {!pending && fulfillmentType === 'delivery' ? <DeliveryEstimate restaurantSlug={restaurant.slug} deliveryZoneId={deliveryZoneId || undefined} channel={channel} /> : null}

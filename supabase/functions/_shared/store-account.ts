@@ -4,8 +4,8 @@ import { hmacSha256Hex, randomToken, sha256Hex } from "./crypto.ts";
 import { z } from "./deps.ts";
 import { ApiError } from "./errors.ts";
 import { normalizeEmail } from "./normalize.ts";
+import { MAX_STORE_UNITS, totalUnits } from "./order-capacity.ts";
 import {
-  MAX_ORDER_ITEMS,
   orderItemSchema,
   parseInput,
   precheckAccountCollections,
@@ -32,19 +32,19 @@ export function storeAccountIp(request: Request): string {
     : "unavailable";
 }
 
-const cartProductIds = z.array(uuid).max(MAX_ORDER_ITEMS).default([]);
+const cartProductIds = z.array(uuid).max(MAX_STORE_UNITS).default([]);
 const merchandise = orderItemSchema.omit({ notes: true });
 const listReview = z.strictObject({
   version: z.int().nonnegative(),
   subtotalCents: z.int().nonnegative(),
-  lines: z.array(merchandise.extend({ fromList: z.boolean() })).min(1).max(MAX_ORDER_ITEMS)
+  lines: z.array(merchandise.extend({ fromList: z.boolean() })).min(1).max(MAX_STORE_UNITS)
     .refine((lines) =>
       lines.some((line) => line.fromList) &&
-      lines.reduce((total, line) => total + line.quantity, 0) <= 100
+      totalUnits(lines) <= MAX_STORE_UNITS
     ),
 });
-const habitItems = z.array(merchandise).min(1).max(MAX_ORDER_ITEMS)
-  .refine((items) => items.reduce((total, item) => total + item.quantity, 0) <= 100);
+const habitItems = z.array(merchandise).min(1).max(MAX_STORE_UNITS)
+  .refine((items) => totalUnits(items) <= MAX_STORE_UNITS);
 const listItems = z.array(merchandise).max(MAX_LIST_ITEMS).refine((items) => {
   const keys = items.map(({ productId, optionIds }) =>
     [productId.toLowerCase(), ...optionIds.map((id) => id.toLowerCase()).sort()].join(":")
@@ -57,6 +57,17 @@ const habit = {
   name: singleLine(80),
   items: habitItems,
 };
+
+const createHabit = z.strictObject({ ...habit, createKey: uuid });
+const updateHabit = z.strictObject({ ...habit, id: uuid, version });
+const saveList = z.strictObject({
+  action: z.literal("saveList"),
+  ...session,
+  cartProductIds,
+  version: z.int().nonnegative(),
+  requestId: uuid,
+  items: listItems,
+});
 
 const accountRequest = z.union([
   z.strictObject({ action: z.literal("send"), slug, email }),
@@ -93,16 +104,6 @@ const accountRequest = z.union([
     cartProductIds,
     review: listReview.optional(),
   }),
-  z.strictObject({
-    action: z.literal("saveList"),
-    ...session,
-    cartProductIds,
-    version: z.int().nonnegative(),
-    requestId: uuid,
-    items: listItems,
-  }),
-  z.strictObject({ ...habit, createKey: uuid }),
-  z.strictObject({ ...habit, id: uuid, version }),
   z.strictObject({ action: z.literal("deleteHabit"), ...session, id: uuid, version }),
 ]);
 
@@ -134,6 +135,7 @@ const source = z.object({
   ...snapshot,
   serverNow: timestamp,
   minimumOrderCents: amount,
+  maxOrderUnits: z.int().min(1).max(MAX_STORE_UNITS).nullish(),
   stockCaps: z.array(z.object({ productId: uuid, quantity: amount })),
 });
 const replenishment = source.omit({ actionId: true }).extend({
@@ -144,8 +146,8 @@ const replenishment = source.omit({ actionId: true }).extend({
     name: z.string().min(1).max(160),
     lineTotalCents: amount,
   })).max(MAX_LIST_ITEMS),
-  stockCaps: z.array(z.object({ productId: uuid, quantity: amount.max(100) }))
-    .max(MAX_LIST_ITEMS + MAX_ORDER_ITEMS),
+  stockCaps: z.array(z.object({ productId: uuid, quantity: amount.max(MAX_STORE_UNITS) }))
+    .max(MAX_LIST_ITEMS + MAX_STORE_UNITS),
 });
 const reviewedList = replenishment.extend({ reviewValid: z.boolean() });
 const history = z.object({
@@ -178,9 +180,25 @@ function generateCode(): string {
   return String(word[0]! % 1_000_000).padStart(6, "0");
 }
 
-export async function handleStoreAccount(body: unknown, deps: AccountDependencies) {
+type AccountRequest = z.output<
+  typeof accountRequest | typeof createHabit | typeof updateHabit | typeof saveList
+>;
+
+function parseAccountRequest(body: unknown): AccountRequest {
   precheckAccountCollections(body, MAX_LIST_ITEMS);
-  const input = parseInput(accountRequest, body);
+  // A habit may carry 27,000 option IDs. Validate it once, without walking
+  // each item in unrelated save schemas or collecting their validation errors.
+  if (body && typeof body === "object" && "action" in body) {
+    if (body.action === "saveList") return parseInput(saveList, body);
+    if (body.action === "saveHabit") {
+      return parseInput("createKey" in body ? createHabit : updateHabit, body);
+    }
+  }
+  return parseInput(accountRequest, body);
+}
+
+export async function handleStoreAccount(body: unknown, deps: AccountDependencies) {
+  const input = parseAccountRequest(body);
   const call = (action: string, payload: Json) => deps.account(input.slug, action, payload);
   const ipHash = await hmacSha256Hex(deps.rateLimitSecret, `store-account-ip:${deps.ip}`);
 

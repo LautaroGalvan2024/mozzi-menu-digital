@@ -2,7 +2,7 @@ import { Minus, Package, Plus, Search, X } from 'lucide-react'
 import { useEffect, useRef, type ReactNode } from 'react'
 import { formatMoney } from '../../lib/money'
 import type { PublicProduct } from '../../types/domain'
-import { MAX_ORDER_UNITS } from '../cart/cartOrderLimits'
+import { ABSOLUTE_MAX_UNITS } from '../cart/cartOrderLimits'
 import { StoreProductMedia } from '../store/StoreProductMedia'
 import { StoreQuantityInput } from '../store/StoreQuantityInput'
 import type { ListRow } from './plan'
@@ -81,8 +81,8 @@ export function ListQuantity({ label, quantity, onChange }: {
     <button type="button" aria-label={`Restar · ${label}`} disabled={quantity <= 1} onClick={() => onChange(quantity - 1)}>
       <Minus size={16} aria-hidden />
     </button>
-    <StoreQuantityInput quantity={quantity} label={label} onQuantityChange={onChange} />
-    <button type="button" aria-label={`Sumar · ${label}`} disabled={quantity >= MAX_ORDER_UNITS} onClick={() => onChange(quantity + 1)}>
+    <StoreQuantityInput quantity={quantity} max={ABSOLUTE_MAX_UNITS} label={label} onQuantityChange={onChange} />
+    <button type="button" aria-label={`Sumar · ${label}`} disabled={quantity >= ABSOLUTE_MAX_UNITS} onClick={() => onChange(quantity + 1)}>
       <Plus size={16} aria-hidden />
     </button>
   </span>

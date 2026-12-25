@@ -16,7 +16,10 @@ La cuenta de comprador es opcional y se habilita por comercio desde **Tienda onl
 
 ## Cantidades y armado de pedidos de la tienda
 
-- En la ficha y, si el producto ya está en el carrito, en el catálogo, escribí directamente la cantidad o usá los botones. Se conserva el rango de 1 a 100 unidades por línea y la tienda sigue mostrando el cálculo de precios por cantidad.
+- En la ficha y, si el producto ya está en el carrito, en el catálogo, escribí directamente la cantidad o usá los botones. La tienda muestra los precios por cantidad. Podés combinar tantos artículos como quieras dentro del máximo de unidades.
+- Como administrador, en **Tienda online → Publicación y pedidos → Máximo de unidades por pedido**, ingresá un entero de 1 a 900 y elegí **Guardar límite**. El valor inicial es 100. Si elegís 900, el cliente puede llevar 900 unidades de un solo artículo, una de 900 artículos o cualquier combinación que sume hasta 900.
+- Si bajás el límite, los pedidos confirmados se conservan. El cliente puede ajustar el carrito abierto antes de confirmar. La carta digital mantiene sus límites.
+- En pedidos grandes, WhatsApp puede abrirse con un resumen y el número de pedido. El comprobante y el panel conservan el detalle completo. [Guía de verificación y salida](carrito-unidades.md).
 - En el detalle de un pedido de la tienda que ya fue tomado, **Preparar pedido** muestra una lista para tildar productos preparados, marcar faltantes o imprimir. Las marcas se conservan en esa pestaña y no se comparten entre equipos. Funciona con o sin control de stock, y no toma, cancela, entrega ni cobra el pedido.
 - En **Pedidos → Reservas para revisar**, se listan pedidos de la tienda aceptados hace al menos 48 horas que todavía tienen stock reservado. La vista no se limita al rango habitual de creación. No muestra pedidos sin reserva y no libera stock por su cuenta.
 

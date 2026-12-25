@@ -99,11 +99,12 @@ function SourceProducts({ source, slug, current, now, add }: Omit<PickerProps, '
   if (error) return <LoadError busy={false} error={error} retry={() => setRetry(retry + 1)} />
   if (!products) return <p role="status">Verificando productos…</p>
 
+  const productsById = new Map(products.map(product => [product.id, product]))
   const seen = new Set(current.map(listItemKey))
   const rows = groupHabitRows(source.items).map(entry => {
     const item = { productId: entry.productId ?? '', quantity: entry.quantity, optionIds: entry.optionIds.filter(id => id !== null) }
     const key = listItemKey(item)
-    const product = products.find(candidate => candidate.id === item.productId)
+    const product = productsById.get(item.productId)
     const line = product && repeatLine(entry, product, now)
     const issue = !line || !product ? 'Fuera del catálogo'
       : line.selectedOptions.length !== entry.optionIds.length || validateCartLine(line, product).some(problem => problem.code !== 'product_unavailable')

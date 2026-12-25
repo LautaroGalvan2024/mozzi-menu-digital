@@ -1,5 +1,5 @@
 import type { CartLine } from '../../types/domain'
-import { MAX_ORDER_LINES, MAX_ORDER_UNITS, orderLimitsText } from '../cart/cartOrderLimits'
+import { DEFAULT_ORDER_LIMITS, describeOrderLimits, exceedsOrderLimits, type OrderLimits } from '../cart/cartOrderLimits'
 import type { RepeatSource } from '../checkout/repeat-order'
 import type { HabitItem } from './api'
 
@@ -7,10 +7,10 @@ export type HabitRow = RepeatSource['items'][number]
 
 // A habit contains merchandise only. Prices and personal notes are never sent
 // back as input, even when the starting point was a historical order.
-export function habitItems(rows: readonly HabitRow[]): HabitItem[] {
+export function habitItems(rows: readonly HabitRow[], limits: OrderLimits = DEFAULT_ORDER_LIMITS): HabitItem[] {
   if (!rows.length) throw new Error('Agregá al menos un producto al habitual.')
-  if (rows.length > MAX_ORDER_LINES || rows.reduce((sum, row) => sum + row.quantity, 0) > MAX_ORDER_UNITS) {
-    throw new Error(orderLimitsText)
+  if (exceedsOrderLimits(limits, rows.length, rows.reduce((sum, row) => sum + row.quantity, 0))) {
+    throw new Error(describeOrderLimits(limits))
   }
   return rows.map(({ productId, quantity, optionIds, name }) => {
     const selected = optionIds.filter(id => id !== null)
@@ -35,7 +35,7 @@ export function groupHabitRows(rows: readonly HabitRow[]) {
   return [...groups.values()]
 }
 
-export function setHabitLine(rows: readonly HabitRow[], line: CartLine, index?: number) {
+export function setHabitLine(rows: readonly HabitRow[], line: CartLine, index?: number, limits: OrderLimits = DEFAULT_ORDER_LIMITS) {
   const item: HabitRow = {
     name: line.productName,
     productId: line.productId,
@@ -44,8 +44,8 @@ export function setHabitLine(rows: readonly HabitRow[], line: CartLine, index?: 
     lineTotalCents: 0,
   }
   const next = groupHabitRows(index === undefined ? [...rows, item] : rows.map((row, i) => i === index ? item : row))
-  if (next.some(row => row.quantity > MAX_ORDER_UNITS)) {
-    throw new Error(`Con esta cantidad, ${item.name} supera el límite de ${MAX_ORDER_UNITS} unidades.`)
+  if (next.some(row => row.quantity > limits.maxUnits)) {
+    throw new Error(describeOrderLimits(limits))
   }
   return next
 }

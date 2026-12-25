@@ -11,13 +11,13 @@ const returnedDetail = (quantity: unknown) => ({ replacementOrderId: null, inven
 describe('inventory and commercial order reporting', () => {
   beforeEach(() => localStorage.clear())
   it('normalizes valid RPC integers and decimal digit strings within the order quantity limit', () => {
-    for (const quantity of [0, 2, 100, '0', '2', '100', '0002', '0000000000000']) {
+    for (const quantity of [0, 2, 100, 101, 900, '900', '0', '2', '100', '0002', '0000000000000']) {
       const detail = inventoryDetailSchema.parse(returnedDetail(quantity))
       expect(detail.inventoryOperations[0]!.result.restockQuantities?.[0]?.quantity).toBe(Number(quantity))
     }
   })
   it('rejects malformed, fractional, unsafe or out-of-range RPC return quantities without coercion', () => {
-    for (const quantity of ['', ' ', ' 2', '2 ', '1.5', '1,5', '1e2', '+2', '-1', '101', '9007199254740992', '00000000000000', -1, 1.5, 101, Number.MAX_SAFE_INTEGER + 1, NaN, Infinity, null, true]) {
+    for (const quantity of ['', ' ', ' 2', '2 ', '1.5', '1,5', '1e2', '+2', '-1', '901', '9007199254740992', '00000000000000', -1, 1.5, 901, Number.MAX_SAFE_INTEGER + 1, NaN, Infinity, null, true]) {
       expect(inventoryDetailSchema.safeParse(returnedDetail(quantity)).success, `quantity: ${String(quantity)}`).toBe(false)
     }
   })

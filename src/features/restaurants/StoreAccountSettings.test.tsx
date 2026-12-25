@@ -34,7 +34,7 @@ describe('Mis pedidos en la configuración de la tienda', () => {
   beforeEach(() => {
     mocks.role = 'restaurant_admin'
     mocks.rpc.mockReset().mockImplementation((name: string, params: { p_enabled?: boolean }) =>
-      name.startsWith('get_store_') ? { abortSignal: async () => ({ data: false, error: null }) }
+      name.startsWith('get_store_') ? { abortSignal: async () => ({ data: name === 'get_store_cart_limit' ? null : false, error: null }) }
         : Promise.resolve({ data: params.p_enabled, error: null }))
   })
   afterEach(cleanup)
@@ -44,7 +44,8 @@ describe('Mis pedidos en la configuración de la tienda', () => {
     const enable = await screen.findByRole('button', { name: 'Habilitar Mis pedidos' })
     expect(screen.getByText(/código por correo electrónico/)).toBeVisible()
     await waitFor(() => expect(enable).toBeEnabled())
-    expect(mocks.rpc).toHaveBeenCalledTimes(1)
+    expect(mocks.rpc).toHaveBeenCalledTimes(2)
+    expect(mocks.rpc).toHaveBeenCalledWith('get_store_cart_limit', { p_restaurant_slug: mocks.store.slug })
     expect(mocks.rpc).toHaveBeenCalledWith('get_store_account_enabled', { p_restaurant_slug: mocks.store.slug })
     await user.click(enable)
     const disable = await screen.findByRole('button', { name: 'Deshabilitar Mis pedidos' })
@@ -90,6 +91,7 @@ describe('Mis pedidos en la configuración de la tienda', () => {
     expect(await screen.findByRole('heading', { name: 'Publicación' })).toBeVisible()
     expect(screen.queryByRole('heading', { name: 'Mis pedidos' })).not.toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'Mi lista de reposición' })).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Máximo de unidades por pedido')).not.toBeInTheDocument()
     expect(mocks.rpc).not.toHaveBeenCalled()
   })
 })

@@ -26,6 +26,8 @@ type JsonRpcResult = {
   error: { code?: string; message: string } | null
 }
 
+export class CatalogRevisionChanged extends Error {}
+
 export class PublicCatalogCursorStaleError extends Error {
   constructor() {
     super('El catálogo cambió mientras lo estabas recorriendo.')
@@ -267,7 +269,29 @@ export async function fetchPublicProductsByIds(
   productIds: string[],
   channel: CommerceChannel = 'menu',
 ): Promise<{ revision: number; products: PublicProduct[] }> {
-  if (!productIds.length) return { revision: 0, products: [] }
+  const ids = [...new Set(productIds)]
+  if (!ids.length) return { revision: 0, products: [] }
+  // The RPC accepts 100 IDs. Limit simultaneous reads for large carts and
+  // never combine price snapshots from different catalog revisions.
+  const batchSize = 100
+  const concurrency = 3
+  const products: PublicProduct[] = []
+  let revision: number | undefined
+  for (let start = 0; start < ids.length; start += batchSize * concurrency) {
+    const requests = []
+    for (let index = start; index < ids.length && index < start + batchSize * concurrency; index += batchSize) {
+      requests.push(fetchProductBatch(slug, ids.slice(index, index + batchSize), channel))
+    }
+    for (const batch of await Promise.all(requests)) {
+      revision ??= batch.revision
+      if (batch.revision !== revision) throw new CatalogRevisionChanged('El catálogo cambió mientras actualizábamos los productos. Volvé a intentar.')
+      products.push(...batch.products)
+    }
+  }
+  return { revision: revision ?? 0, products }
+}
+
+async function fetchProductBatch(slug: string, productIds: string[], channel: CommerceChannel) {
   const { data, error } = await jsonRpc('get_public_products_by_ids', {
     p_restaurant_slug: slug,
     p_channel: channel,

@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { cartProductName } from '../../lib/catalog-presentation'
 import { currentProductPrice } from '../../lib/money'
 import type { CartLine, PublicProduct, PublicRestaurant } from '../../types/domain'
+import { ABSOLUTE_MAX_UNITS } from '../cart/cartOrderLimits'
 import { repeatLine } from '../checkout/repeat-order'
 import { fetchPublicCatalogGroup, fetchPublicProductsByIds } from '../public-menu/api'
 import { ProductDialog } from '../public-menu/ProductDialog'
@@ -219,7 +220,7 @@ export function ListEditor({ list, restaurant, sources, start, close }: {
         </button>
       </aside>}
     </div>
-    {config && <ProductDialog product={config.product} variants={config.variants} restaurant={restaurant} forList now={config.now}
+    {config && <ProductDialog product={config.product} variants={config.variants} restaurant={restaurant} forList maxQuantity={ABSOLUTE_MAX_UNITS} now={config.now}
       {...(config.editing && { initialLine: config.editing })} onClose={() => setConfig(undefined)}
       onAdd={line => include([entryFromLine(line, config.variants.find(product => product.id === line.productId))],
         config.editing && listItemKey(fromCartLine(config.editing)))} />}

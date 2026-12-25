@@ -68,7 +68,7 @@ async function adminFixture(page: Page, options: { inventoryCounting?: boolean; 
       body = id ? currentOrders.find(order => order.id === id) : currentOrders
     }
     else if (request.method() === 'GET' && path === '/rest/v1/order_items') body = [{
-      id: '27000000-0000-4000-8000-000000000001', order_id: paidOrder.id, product_name_snapshot: 'Funda de silicona', product_code_snapshot: 'FUN-NEGRO', quantity: 1,
+      options: [], id: '27000000-0000-4000-8000-000000000001', order_id: paidOrder.id, product_name_snapshot: 'Funda de silicona', product_code_snapshot: 'FUN-NEGRO', quantity: 1,
       unit_price_cents: 1050000, base_subtotal_cents: 1050000, pricing_mode_snapshot: 'unit', options_total_unit_cents: 0, line_total_cents: 1050000, notes: null,
       pricing_breakdown_snapshot: { mode: 'unit', unitPriceCents: 1050000, baseSubtotalCents: 1050000, components: [] }, variant_attributes_snapshot: { Modelo: 'iPhone 15', Color: 'Negro' },
     }]
@@ -114,7 +114,7 @@ async function adminFixture(page: Page, options: { inventoryCounting?: boolean; 
       await route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ message: 'Unexpected mocked request' }) })
       return
     }
-    await route.fulfill({ status: 200, contentType: 'application/json', headers: { 'Content-Range': '0-2/3', 'Access-Control-Expose-Headers': 'Content-Range' }, body: JSON.stringify(body) })
+    await route.fulfill({ status: 200, contentType: 'application/json', headers: { 'Content-Range': path === '/rest/v1/order_items' ? '0-0/1' : '0-2/3', 'Access-Control-Expose-Headers': 'Content-Range' }, body: JSON.stringify(body) })
   })
   return unexpected
 }

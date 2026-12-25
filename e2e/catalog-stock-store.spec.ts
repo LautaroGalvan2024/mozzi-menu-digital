@@ -46,6 +46,7 @@ async function adminFixture(page: Page, stockReady = true, role: 'restaurant_adm
   const productSaves: Record<string, unknown>[] = []
   const familySaves: Record<string, unknown>[] = []
   const storeSaves: Record<string, unknown>[] = []
+  let maxUnits = 100
   const stockMovements: Record<string, unknown>[] = []
   await page.route('https://e2e.invalid/**', async route => {
     const request = route.request()
@@ -57,7 +58,18 @@ async function adminFixture(page: Page, stockReady = true, role: 'restaurant_adm
     else if (request.method() === 'GET' && path === '/rest/v1/restaurant_members') body = [{ id: '46000000-0000-4000-8000-000000000001', restaurant_id: restaurantId, role, status: 'active', restaurants: restaurant }]
     else if (request.method() === 'POST' && path === '/rest/v1/rpc/get_actor_authorization') body = { userId, isSuperAdmin: false, aal: 'aal1', memberships: [{ restaurantId, role, status: 'active' }] }
     else if (request.method() === 'POST' && path === '/rest/v1/rpc/get_stage_one_features') body = disabledStageOneFeatures
-    else if (request.method() === 'POST' && path === '/rest/v1/rpc/get_store_account_enabled') {
+    else if (request.method() === 'POST' && path === '/rest/v1/rpc/get_store_cart_limit') {
+      expect(role).toBe('restaurant_admin')
+      expect(request.postDataJSON()).toEqual({ p_restaurant_slug: restaurant.slug })
+      body = maxUnits
+    } else if (request.method() === 'POST' && path === '/rest/v1/rpc/set_store_cart_limit') {
+      expect(role).toBe('restaurant_admin')
+      const input = request.postDataJSON()
+      expect(input.p_restaurant_slug).toBe(restaurant.slug)
+      expect([1, 900]).toContain(input.p_max_units)
+      maxUnits = input.p_max_units
+      body = maxUnits
+    } else if (request.method() === 'POST' && path === '/rest/v1/rpc/get_store_account_enabled') {
       expect(request.postDataJSON()).toEqual({ p_restaurant_slug: restaurant.slug })
       body = accountEnabled
     } else if (request.method() === 'POST' && path === '/rest/v1/rpc/set_store_account_enabled') {
@@ -322,6 +334,31 @@ test.describe('catalog stock and store setup', () => {
       expect(requests.familySaves).toHaveLength(1)
       expect(requests.familySaves[0]).toMatchObject({ p_restaurant_id: restaurantId, p_family: { id: familyId }, p_stock_rows: [{ productId: blackId, onHand: '8', expectedVersion: '7' }] })
       expect(requests.familySaves[0]!.p_operation_id).toMatch(/^[0-9a-f-]{36}$/)
+      expect(requests.unexpected).toEqual([])
+    })
+
+    test(viewport.name + ' saves a unit limit separately from publication and accounts', async ({ page }) => {
+      await page.setViewportSize(viewport)
+      const requests = await adminFixture(page)
+      await page.goto('/admin/tienda')
+      const setting = page.getByRole('region', { name: 'Capacidad del carrito' })
+      const field = setting.getByLabel('Máximo de unidades por pedido')
+      const save = setting.getByRole('button', { name: 'Guardar límite' })
+      await expect(field).toHaveValue('100')
+      for (const invalid of ['0', '901', '2,5', '2e2', '']) {
+        await field.fill(invalid)
+        await expect(save).toBeDisabled()
+        await expect(setting.getByRole('alert')).toContainText('entre 1 y 900')
+      }
+      for (const limit of ['900', '1']) {
+        await field.fill(limit)
+        if (limit === '1') await expect(setting.getByText(/carritos que superen/)).toBeVisible()
+        await save.click()
+        await expect(setting.getByRole('status')).toContainText('Límite guardado')
+        await page.reload()
+        await expect(field).toHaveValue(limit)
+      }
+      expect(requests.storeSaves).toEqual([])
       expect(requests.unexpected).toEqual([])
     })
 

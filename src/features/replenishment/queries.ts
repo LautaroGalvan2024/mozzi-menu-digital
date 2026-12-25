@@ -1,21 +1,20 @@
 import { z } from 'zod'
 import type { CartLine, PublicCatalogMeta, PublicProduct } from '../../types/domain'
 import { accountCall } from '../account/client'
-import { MAX_ORDER_LINES, MAX_ORDER_UNITS } from '../cart/cartOrderLimits'
+import { ABSOLUTE_MAX_UNITS } from '../cart/cartOrderLimits'
 import { sourceSchema } from '../checkout/repeat-order'
-import { fetchPublicCatalogMeta, fetchPublicProductsByIds } from '../public-menu/api'
+import { CatalogRevisionChanged, fetchPublicCatalogMeta, fetchPublicProductsByIds } from '../public-menu/api'
 import { fromCartLine, inputSchema, listItemKey, MAX_LIST_ITEMS, storedItemsSchema, type ListItem } from './items'
 import type { Review } from './review'
 
-const PRODUCT_BATCH = 100 // get_public_products_by_ids rejects larger requests.
 const capSchema = sourceSchema.shape.stockCaps.element.extend({
-  quantity: z.number().int().min(0).max(MAX_ORDER_UNITS),
+  quantity: z.number().int().min(0).max(ABSOLUTE_MAX_UNITS),
 })
 const listSchema = sourceSchema.omit({ actionId: true }).extend({
   version: z.number().int().nonnegative(),
   catalogRevision: z.number().int().nonnegative(),
   reviewValid: z.boolean().optional(),
-  stockCaps: z.array(capSchema).max(MAX_LIST_ITEMS + MAX_ORDER_LINES),
+  stockCaps: z.array(capSchema).max(MAX_LIST_ITEMS + ABSOLUTE_MAX_UNITS),
   items: storedItemsSchema,
 })
 
@@ -44,14 +43,6 @@ export function nextPromotionChange(products: readonly PublicProduct[], after: n
   return next
 }
 
-async function loadProducts(slug: string, ids: string[]) {
-  const requests = []
-  for (let index = 0; index < ids.length; index += PRODUCT_BATCH) {
-    requests.push(fetchPublicProductsByIds(slug, ids.slice(index, index + PRODUCT_BATCH), 'store'))
-  }
-  return Promise.all(requests)
-}
-
 function reviewRequest({ plan, version }: Review) {
   const additions = new Set(plan.rows.filter(row => row.added > 0).map(row => row.key))
   const lines = plan.lines.map(line => {
@@ -74,7 +65,7 @@ export async function loadSnapshot(
   review?: Review,
 ): Promise<ListSnapshot> {
   const { slug, token } = account
-  const cartProductIds = basket.length > MAX_ORDER_LINES ? [] : [...new Set(basket.map(line => line.productId))]
+  const cartProductIds = basket.length > ABSOLUTE_MAX_UNITS ? [] : [...new Set(basket.map(line => line.productId))]
   const read = { action: 'getList', cartProductIds, ...(review ? { review: reviewRequest(review) } : {}) }
   let payload
   if (edit) {
@@ -89,15 +80,18 @@ export async function loadSnapshot(
     const source = await accountCall(slug, payload ?? read, listSchema, token)
     payload = undefined
     const ids = [...new Set([...source.items.map(item => item.productId), ...cartProductIds])]
-    const [meta, batches] = await Promise.all([
+    const [meta, catalog] = await Promise.all([
       fetchPublicCatalogMeta(slug, 'store'),
-      loadProducts(slug, ids),
+      ids.length ? fetchPublicProductsByIds(slug, ids, 'store').catch(error => {
+        if (error instanceof CatalogRevisionChanged) return null
+        throw error
+      }) : { revision: source.catalogRevision, products: [] },
     ])
     if (meta.restaurant.slug !== slug || (meta.restaurant.channel && meta.restaurant.channel !== 'store')) {
       throw new Error('No pudimos verificar la tienda de tu lista.')
     }
-    if (meta.revision !== source.catalogRevision || batches.some(batch => batch.revision !== source.catalogRevision)) continue
-    const products = batches.flatMap(batch => batch.products)
+    if (meta.revision !== source.catalogRevision || catalog?.revision !== source.catalogRevision) continue
+    const { products } = catalog
     // Scheduled promotions can change without advancing the catalog revision.
     // Never accept a quote that crossed either edge of a window in transit.
     const start = Date.parse(source.serverNow)

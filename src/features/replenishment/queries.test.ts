@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { CatalogRevisionChanged } from '../public-menu/api'
 import { loadSnapshot } from './queries'
 import { buildListPlan, listItemKey } from './plan'
 import { cartLine, id, item, product, slug, snapshot } from './test-fixtures'
@@ -6,6 +7,7 @@ import { cartLine, id, item, product, slug, snapshot } from './test-fixtures'
 const mocks = vi.hoisted(() => ({ invoke: vi.fn(), meta: vi.fn(), products: vi.fn() }))
 vi.mock('../../lib/supabase/client', () => ({ supabase: { functions: { invoke: mocks.invoke } } }))
 vi.mock('../public-menu/api', () => ({
+  CatalogRevisionChanged: class extends Error {},
   fetchPublicCatalogMeta: mocks.meta,
   fetchPublicProductsByIds: mocks.products,
 }))
@@ -38,12 +40,12 @@ describe('store-scoped list snapshots', () => {
     expect(mocks.invoke.mock.calls.map(call => call[1].body.action)).toEqual(['saveList', 'getList'])
   })
 
-  it.each([80, 100])('hydrates %i configurations and 25 other cart products in two coherent batches', async count => {
+  it.each([80, 100])('hydrates %i configurations and 25 other cart products through the batched catalog API', async count => {
     const rows = Array.from({ length: count }, (_, n) => item(n + 1, 100))
     const cart = Array.from({ length: 25 }, (_, n) => cartLine(101 + n))
     const caps = [...rows, ...cart].map(({ productId }) => ({ productId, quantity: 100 }))
     mocks.invoke.mockResolvedValue({ data: snapshot(rows, [], caps).source })
-    mocks.products.mockImplementation((_slug, ids: string[]) => ({
+    mocks.products.mockImplementation(async (_slug, ids: string[]) => ({
       revision: 4, products: ids.map((uuid, n) => product(n, { id: uuid })),
     }))
     const result = await loadSnapshot(account, cart)
@@ -52,9 +54,33 @@ describe('store-scoped list snapshots', () => {
     expect(mocks.invoke).toHaveBeenCalledWith('store-account', { timeout: 15_000, body: {
       slug, action: 'getList', sessionToken: account.token, cartProductIds: cart.map(line => line.productId),
     } })
-    expect(mocks.products).toHaveBeenCalledTimes(2)
-    expect(mocks.products.mock.calls.map(([tenant, ids, channel]) => [tenant, ids.length, channel]))
-      .toEqual([[slug, 100, 'store'], [slug, count - 75, 'store']])
+    expect(mocks.products).toHaveBeenCalledExactlyOnceWith(slug, [...rows, ...cart].map(row => row.productId), 'store')
+  })
+
+  it('supports a 900-unit target and 900 additional basket products in a single saved-list transaction', async () => {
+    const rows = Array.from({ length: 100 }, (_, n) => item(n + 1, 900))
+    const cart = Array.from({ length: 900 }, (_, n) => cartLine(101 + n))
+    const caps = [...rows, ...cart].map(({ productId }) => ({ productId, quantity: 900 }))
+    const data = { ...snapshot(rows, [], caps).source, maxOrderUnits: 900 }
+    mocks.invoke.mockResolvedValue({ data })
+    mocks.products.mockImplementation(async (_slug, ids: string[]) => ({
+      revision: 4, products: ids.map((uuid, n) => product(n, { id: uuid })),
+    }))
+    const result = await loadSnapshot(account, cart, { ...edit, items: rows })
+    expect(result.source.maxOrderUnits).toBe(900)
+    expect(result.products).toHaveLength(1000)
+    expect(mocks.invoke).toHaveBeenCalledTimes(1)
+    expect(mocks.invoke.mock.calls[0]?.[1].body.cartProductIds).toHaveLength(900)
+    expect(mocks.products).toHaveBeenCalledExactlyOnceWith(slug, [...rows, ...cart].map(row => row.productId), 'store')
+  })
+
+  it('retries a mixed batch revision without replaying a save and propagates unrelated failures', async () => {
+    mocks.products.mockRejectedValueOnce(new CatalogRevisionChanged())
+    expect((await loadSnapshot(account, [], edit)).products).toHaveLength(1)
+    expect(mocks.invoke.mock.calls.map(call => call[1].body.action)).toEqual(['saveList', 'getList'])
+    mocks.products.mockRejectedValueOnce(new Error('offline'))
+    await expect(loadSnapshot(account, [])).rejects.toThrow('offline')
+    expect(mocks.invoke).toHaveBeenCalledTimes(3)
   })
 
   it('requests a check of the projected totals, keeping distinct cart notes private', async () => {
@@ -96,7 +122,7 @@ describe('store-scoped list snapshots', () => {
   })
 
   it('rejects invalid list edits before the network and accepts a deliberate clear', async () => {
-    for (const items of [[item(1, 0)], [item(1, 101)], [item(1, 1, [id(9), id(9)])],
+    for (const items of [[item(1, 0)], [item(1, 901)], [item(1, 1, [id(9), id(9)])],
       [item(1, 6, [id(5), id(6)]), item(1, 3, [id(6), id(5)])],
       Array.from({ length: 101 }, (_, n) => item(n + 1))]) {
       await expect(loadSnapshot(account, [], { ...edit, items })).rejects.toThrow('Revisá')
@@ -112,6 +138,7 @@ describe('store-scoped list snapshots', () => {
       snapshot([item(1), item(1)]).source,
       snapshot(undefined, undefined, [{ productId: id(1), quantity: -1 }]).source,
       { ...snapshot().source, catalogRevision: null },
+      { ...snapshot().source, maxOrderUnits: 0 },
     ]) {
       mocks.invoke.mockResolvedValueOnce({ data })
       await expect(loadSnapshot(account, [])).rejects.toMatchObject({ code: 'INVALID_RESPONSE' })

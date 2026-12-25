@@ -8,12 +8,11 @@ import {
   type PropsWithChildren,
 } from 'react'
 import { currentProductPrice } from '../../lib/money'
-import { calculateCartLineTotal, cartLineConfigurationKey } from '../../lib/quantity-pricing'
+import { tryCalculateCartLineTotal, cartLineConfigurationKey } from '../../lib/quantity-pricing'
 import type { CartLine, PublicProduct } from '../../types/domain'
 import { commerceStorageKey, type CommerceChannel } from '../../lib/commerce-channel'
 import { cartProductName } from '../../lib/catalog-presentation'
-
-const MAX_CART_LINE_QUANTITY = 100
+import { ABSOLUTE_MAX_UNITS as MAX_CART_LINE_QUANTITY, MAX_ORDER_UNITS } from '../../lib/order-limits'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const MAX_MONEY_CENTS = 1_000_000_000_000
@@ -81,6 +80,8 @@ interface CartContextValue {
   itemCount: number
   priceChanges: string[]
   subtotalCents: number
+  amountInvalid: boolean
+  storageWarning: boolean
   activateRestaurant: (slug: string, channel?: CommerceChannel) => void
   reconcileProducts: (products: readonly PublicProduct[], serverNow?: Date) => void
   addLine: (line: CartLine) => void
@@ -97,13 +98,13 @@ function storageKey(slug: string, channel: CommerceChannel = 'menu') {
   return commerceStorageKey('cart', slug, channel)
 }
 
-export function parseStoredCart(value: string | null): CartLine[] {
+export function parseStoredCart(value: string | null, channel: CommerceChannel = 'store'): CartLine[] {
   if (!value) return []
   try {
     const parsed: unknown = JSON.parse(value)
     if (!Array.isArray(parsed)) return []
     const lines = parsed.map(parseCartLine)
-    return lines.every((line): line is CartLine => line !== null) ? normalizeCartLines(lines) : []
+    return lines.every((line): line is CartLine => line !== null) ? normalizeCartLines(lines, channel) : []
   } catch {
     return []
   }
@@ -111,7 +112,7 @@ export function parseStoredCart(value: string | null): CartLine[] {
 
 function readCart(slug: string, channel: CommerceChannel): CartLine[] {
   try {
-    return parseStoredCart(localStorage.getItem(storageKey(slug, channel)))
+    return parseStoredCart(localStorage.getItem(storageKey(slug, channel)), channel)
   } catch {
     return []
   }
@@ -119,11 +120,12 @@ function readCart(slug: string, channel: CommerceChannel): CartLine[] {
 
 /**
  * Coalesces equal configurations independently of how they were added. Valid
- * carts (at most 100 units total) end up with one canonical line, so quantity
+ * carts (at most 900 units total) end up with one canonical line, so quantity
  * pricing cannot change because an older client persisted `[1, 1]` instead of
- * `[2]`. Extra chunks only keep an already-invalid (>100 units) cart editable.
+ * `[2]`. Extra chunks only keep an already-invalid (>900 units) cart editable.
  */
-export function normalizeCartLines(lines: readonly CartLine[]): CartLine[] {
+export function normalizeCartLines(lines: readonly CartLine[], channel: CommerceChannel = 'store'): CartLine[] {
+  const chunkSize = channel === 'menu' ? MAX_ORDER_UNITS : MAX_CART_LINE_QUANTITY
   const groups = new Map<string, { firstIndex: number; lines: CartLine[] }>()
   lines.forEach((line, index) => {
     const configuration = cartLineConfigurationKey(line)
@@ -141,7 +143,7 @@ export function normalizeCartLines(lines: readonly CartLine[]): CartLine[] {
     let remaining = totalQuantity
     let chunkIndex = 0
     while (remaining > 0) {
-      const quantity = Math.min(MAX_CART_LINE_QUANTITY, remaining)
+      const quantity = Math.min(chunkSize, remaining)
       normalized.push({
         ...template,
         key: keys[chunkIndex] ?? crypto.randomUUID(),
@@ -160,14 +162,15 @@ export function normalizeCartLines(lines: readonly CartLine[]): CartLine[] {
   })
 }
 
-export function addOrMergeCartLine(lines: readonly CartLine[], incoming: CartLine): CartLine[] {
-  return normalizeCartLines([...lines, { ...incoming, notes: incoming.notes.trim() }])
+export function addOrMergeCartLine(lines: readonly CartLine[], incoming: CartLine, channel: CommerceChannel = 'store'): CartLine[] {
+  return normalizeCartLines([...lines, { ...incoming, notes: incoming.notes.trim() }], channel)
 }
 
 export function reconcileCartLines(
   lines: readonly CartLine[],
   products: readonly PublicProduct[],
   now = new Date(),
+  channel: CommerceChannel = 'store',
 ): CartLine[] {
   const productById = new Map(products.map((product) => [product.id, product]))
   return normalizeCartLines(lines.map((line) => {
@@ -190,13 +193,33 @@ export function reconcileCartLines(
       quantityThreshold: product.quantityThreshold ?? null,
       selectedOptions: line.selectedOptions.map((option) => optionById.get(option.id) ?? option),
     }
+  }), channel)
+}
+
+// Older open storefront tabs discard the entire persisted cart if any line
+// exceeds 100. Fragment only on disk. normalizeCartLines restores the original
+// key and quantity before any pricing, review or checkout.
+export function serializeCart(lines: readonly CartLine[]) {
+  return JSON.stringify(lines.flatMap(line => {
+    if (line.quantity <= MAX_ORDER_UNITS) return [line]
+    const parts: CartLine[] = []
+    for (let left = line.quantity; left > 0; left -= MAX_ORDER_UNITS) {
+      parts.push({
+        ...line,
+        key: parts.length ? crypto.randomUUID() : line.key,
+        quantity: Math.min(left, MAX_ORDER_UNITS),
+      })
+    }
+    return parts
   }))
 }
+
+type CartState = { lines: CartLine[]; priceChanges: string[]; storageWarning?: boolean }
 
 export function CartProvider({ children }: PropsWithChildren) {
   const [restaurantSlug, setRestaurantSlug] = useState<string | null>(null)
   const [channel, setChannel] = useState<CommerceChannel>('menu')
-  const [{ lines, priceChanges }, setCart] = useState<{ lines: CartLine[]; priceChanges: string[] }>({ lines: [], priceChanges: [] })
+  const [{ lines, priceChanges, storageWarning = false }, setCart] = useState<CartState>({ lines: [], priceChanges: [] })
   const pricingClock = useRef<{
     restaurantSlug: string
     channel: CommerceChannel
@@ -206,22 +229,21 @@ export function CartProvider({ children }: PropsWithChildren) {
 
   // When a write fails, the in-memory basket is newer than storage. Never
   // replace it with stale lines to resolve another tab's edits.
-  const unsavedCart = useRef<string | null>(null)
-  function saveCart(key: string, next: CartLine[]) {
+  const unsaved = useRef(new Map<string, CartLine[]>())
+  function saveCart(key: string | null, next: CartLine[], changes: string[] = []): CartState {
+    if (!key) return { lines: next, priceChanges: changes }
     try {
-      localStorage.setItem(key, JSON.stringify(next))
-      unsavedCart.current = null
+      localStorage.setItem(key, serializeCart(next))
+      unsaved.current.delete(key)
     } catch {
-      unsavedCart.current = key
+      unsaved.current.set(key, next)
     }
+    return { lines: next, priceChanges: changes, storageWarning: unsaved.current.has(key) }
   }
 
   const persist = useCallback(
     (next: CartLine[]) => {
-      setCart({ lines: next, priceChanges: [] })
-      if (restaurantSlug) {
-        saveCart(storageKey(restaurantSlug, channel), next)
-      }
+      setCart(saveCart(restaurantSlug && storageKey(restaurantSlug, channel), next))
     },
     [restaurantSlug, channel],
   )
@@ -236,47 +258,53 @@ export function CartProvider({ children }: PropsWithChildren) {
       ? new Date(clock.serverAtMs + Math.max(0, Date.now() - clock.clientAtMs))
       : new Date())
     setCart((current) => {
-      const next = reconcileCartLines(current.lines, products, pricingNow)
+      const next = reconcileCartLines(current.lines, products, pricingNow, channel)
       if (JSON.stringify(next) === JSON.stringify(current.lines)) return current
       const priorByKey = new Map(current.lines.map(line => [line.key, line]))
       const changed = new Set(current.priceChanges)
       for (const line of next) {
         const before = priorByKey.get(line.key)
-        if (before && before.quantity === line.quantity && calculateCartLineTotal(before) !== calculateCartLineTotal(line)) changed.add(line.productName)
+        if (before && before.quantity === line.quantity && tryCalculateCartLineTotal(before) !== tryCalculateCartLineTotal(line)) changed.add(line.productName)
       }
-      if (restaurantSlug) {
-        saveCart(storageKey(restaurantSlug, channel), next)
-      }
-      return { lines: next, priceChanges: [...changed] }
+      return saveCart(restaurantSlug && storageKey(restaurantSlug, channel), next, [...changed])
     })
   }, [restaurantSlug, channel])
 
+  const subtotal = useMemo(() => {
+    let sum = 0
+    for (const line of lines) {
+      const amount = tryCalculateCartLineTotal(line)
+      if (amount === null || !Number.isSafeInteger(sum + amount)) return null
+      sum += amount
+    }
+    return sum
+  }, [lines])
   const value = useMemo<CartContextValue>(
     () => ({
       restaurantSlug,
       channel,
       lines, priceChanges,
       itemCount: lines.reduce((sum, line) => sum + line.quantity, 0),
-      subtotalCents: lines.reduce(
-        (sum, line) => sum + calculateCartLineTotal(line),
-        0,
-      ),
+      subtotalCents: subtotal ?? 0,
+      amountInvalid: subtotal === null,
+      storageWarning,
       activateRestaurant: (slug, nextChannel = 'menu') => {
         if (slug === restaurantSlug && nextChannel === channel) return
         setRestaurantSlug(slug)
         setChannel(nextChannel)
-        setCart({ lines: readCart(slug, nextChannel), priceChanges: [] })
+        const cached = unsaved.current.get(storageKey(slug, nextChannel))
+        setCart({ lines: cached ?? readCart(slug, nextChannel), priceChanges: [], storageWarning: !!cached })
       },
       reconcileProducts,
-      addLine: (line) => persist(addOrMergeCartLine(lines, line)),
-      replaceLine: (key, replacement) => persist(normalizeCartLines(lines.map(line => line.key === key ? { ...replacement, key } : line))),
+      addLine: (line) => persist(addOrMergeCartLine(lines, line, channel)),
+      replaceLine: (key, replacement) => persist(normalizeCartLines(lines.map(line => line.key === key ? { ...replacement, key } : line), channel)),
       updateQuantity: (key, quantity) => {
         if (quantity < 1) persist(lines.filter((line) => line.key !== key))
         else persist(normalizeCartLines(lines.map((line) => (
           line.key === key
-            ? { ...line, quantity: Math.min(MAX_CART_LINE_QUANTITY, quantity) }
+            ? { ...line, quantity: Math.min(channel === 'menu' ? MAX_ORDER_UNITS : MAX_CART_LINE_QUANTITY, quantity) }
             : line
-        ))))
+        )), channel))
       },
       replaceReviewedLines: (next) => {
         if (!restaurantSlug || channel !== 'store') return false
@@ -284,7 +312,7 @@ export function CartProvider({ children }: PropsWithChildren) {
           const stored = localStorage.getItem(storageKey(restaurantSlug, channel))
           const current = parseStoredCart(stored)
           const reviewed = parseStoredCart(JSON.stringify(lines))
-          if (unsavedCart.current !== storageKey(restaurantSlug, channel) && JSON.stringify(current) !== JSON.stringify(reviewed)) {
+          if (!unsaved.current.has(storageKey(restaurantSlug, channel)) && JSON.stringify(current) !== JSON.stringify(reviewed)) {
             setCart({ lines: current, priceChanges: [] })
             return false
           }
@@ -295,7 +323,7 @@ export function CartProvider({ children }: PropsWithChildren) {
       removeLine: (key) => persist(lines.filter((line) => line.key !== key)),
       clear: () => persist([]),
     }),
-    [lines, priceChanges, persist, reconcileProducts, restaurantSlug, channel],
+    [lines, subtotal, priceChanges, storageWarning, persist, reconcileProducts, restaurantSlug, channel],
   )
   return <CartContext.Provider value={value}>{children}</CartContext.Provider>
 }

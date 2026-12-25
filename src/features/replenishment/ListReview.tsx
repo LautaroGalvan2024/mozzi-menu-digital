@@ -8,6 +8,7 @@ export function ListReview({ plan, busy, cancel, apply }: {
   cancel: () => void
   apply: () => void
 }) {
+  if (plan.cartSubtotal === null) return null
   const money = listMoney(plan)
   const units = plan.addedUnits === 1 ? '1 unidad' : `${plan.addedUnits} unidades`
   return <>

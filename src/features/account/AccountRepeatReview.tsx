@@ -6,7 +6,7 @@ import { calculateCartLinePricing, cartLineConfigurationKey } from '../../lib/qu
 import type { CartLine } from '../../types/domain'
 import { checkPendingAttempt, commitReviewedCart } from '../cart/reviewedCart'
 import { useCart } from '../cart/CartProvider'
-import { MAX_ORDER_LINES, MAX_ORDER_UNITS, orderLimitsText } from '../cart/cartOrderLimits'
+import { ABSOLUTE_MAX_UNITS, describeOrderLimits, exceedsOrderLimits, orderLimitsFor } from '../cart/cartOrderLimits'
 import { buildRepeatReview } from '../checkout/repeat-order'
 import { fetchPublicProductsByIds } from '../public-menu/api'
 import type { AccountRequest } from './api'
@@ -15,13 +15,16 @@ export type RepeatTarget = { actionId: string } | { habitId: string }
 
 async function preview(request: AccountRequest, target: RepeatTarget, slug: string, basket: readonly CartLine[]) {
   checkPendingAttempt(slug)
-  if (basket.length > MAX_ORDER_LINES || basket.reduce((sum, line) => sum + line.quantity, 0) > MAX_ORDER_UNITS) {
-    throw new Error(`Primero ajustá tu carrito. ${orderLimitsText}`)
-  }
+  const units = basket.reduce((sum, line) => sum + line.quantity, 0)
+  if (units > ABSOLUTE_MAX_UNITS) throw new Error('Primero reducí las cantidades en tu carrito.')
   const cartProductIds = [...new Set(basket.map(line => line.productId))]
   const source = await request({ action: 'source', ...target, cartProductIds })
   if (source.actionId !== ('habitId' in target ? target.habitId : target.actionId)) {
     throw new Error('No pudimos verificar los productos. Volvé a intentarlo.')
+  }
+  const limits = orderLimitsFor(source.maxOrderUnits)
+  if (exceedsOrderLimits(limits, basket.length, units)) {
+    throw new Error(`Primero ajustá tu carrito. ${describeOrderLimits(limits)}`)
   }
   const ids = [...new Set([...cartProductIds, ...source.items.flatMap(item => item.productId ? [item.productId] : [])])]
   const { products } = await fetchPublicProductsByIds(slug, ids, 'store')

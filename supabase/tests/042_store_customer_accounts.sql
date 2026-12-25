@@ -327,10 +327,10 @@ select throws_ok($$select pg_temp.account('saveHabit','a',jsonb_build_object('cr
   '22023','STORE_HABIT_UNAVAILABLE','cannot attach unrelated options');
 select throws_ok($$select pg_temp.account('saveHabit','a',jsonb_build_object('createKey',pg_temp.sid(303),'name','Big','items',
   jsonb_build_array(pg_temp.line(40,100),pg_temp.line(42,1))))$$,
-  '22023','STORE_ACCOUNT_INVALID','101 units rejected');
+  '22023','ORDER_CAPACITY_EXCEEDED','101 units rejected by default');
 select throws_ok($$select pg_temp.account('saveHabit','a',jsonb_build_object('createKey',pg_temp.sid(303),'name','Big','items',
-  (select jsonb_agg(pg_temp.line(40,1)) from generate_series(1,26))))$$,
-  '22023','STORE_ACCOUNT_INVALID','26 lines rejected');
+  (select jsonb_agg(pg_temp.line(40,1)) from generate_series(1,101))))$$,
+  '22023','ORDER_CAPACITY_EXCEEDED','101 single-unit lines rejected by default');
 select is(pg_temp.account('saveHabit','a',(select h || jsonb_build_object('items',jsonb_build_array(pg_temp.line(40,100))) from saved_habit)),
   '{"ok":true}'::jsonb, '100 units accepted while editing a list');
 select is(pg_temp.account('saveHabit','a',(select body from habit_draft)),

@@ -1,7 +1,7 @@
 import { Bookmark, Minus, Package, Plus, Utensils, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import { formatMoney, currentProductPrice } from '../../lib/money'
-import { calculateQuantityPricing, effectiveQuantityPrices } from '../../lib/quantity-pricing'
+import { tryCalculateQuantityPricing, effectiveQuantityPrices } from '../../lib/quantity-pricing'
 import { responsiveAssetUrls } from '../../lib/images/responsive'
 import type { CartLine, PublicProduct, PublicRestaurant } from '../../types/domain'
 import { cartProductName, variantLabel } from '../../lib/catalog-presentation'
@@ -14,6 +14,7 @@ type ProductDialogProps = {
   now?: Date
   onClose: () => void
   onAdd: (line: CartLine) => void
+  maxQuantity?: number | undefined
   initialLine?: CartLine
   forHabitual?: boolean
   forList?: boolean
@@ -30,9 +31,10 @@ export function ProductDialog(props: ProductDialogProps) {
   return <ProductConfiguration key={selected.id} {...props} product={selected} variants={variants} onVariantChange={setSelectedId} quantity={quantity} setQuantity={setQuantity} notes={notes} setNotes={setNotes} />
 }
 
-function ProductConfiguration({ product, variants, onVariantChange, restaurant, now, onClose, onAdd, initialLine, quantity, setQuantity, notes, setNotes, forHabitual, forList, onSaveToList }: ProductDialogProps & ProductDraft & { variants: PublicProduct[]; onVariantChange: (id: string) => void }) {
+function ProductConfiguration({ product, variants, onVariantChange, restaurant, now, onClose, onAdd, initialLine, maxQuantity, quantity, setQuantity, notes, setNotes, forHabitual, forList, onSaveToList }: ProductDialogProps & ProductDraft & { variants: PublicProduct[]; onVariantChange: (id: string) => void }) {
   const dialogRef = useRef<HTMLDialogElement>(null)
   const planning = forHabitual || forList
+  const maximum = maxQuantity ?? (planning || initialLine || product.quantityThreshold ? 100 : 20)
   const [selections, setSelections] = useState<Record<string, string[]>>(() => Object.fromEntries(product.optionGroups.map(group => [group.id, group.options.filter(option => initialLine?.selectedOptions.some(selected => selected.id === option.id)).map(option => option.id)])))
   const [removedOptions, setRemovedOptions] = useState<Set<string>>(new Set())
   const knownOptionIds = new Set(product.optionGroups.flatMap(group => group.options.map(option => option.id)))
@@ -61,7 +63,7 @@ function ProductConfiguration({ product, variants, onVariantChange, restaurant, 
     [product.optionGroups, selections],
   )
   const optionUnitCents = selectedOptions.reduce((sum, option) => sum + option.priceDeltaCents, 0)
-  const pricing = calculateQuantityPricing({
+  const pricing = tryCalculateQuantityPricing({
     quantity,
     unitPriceCents: basePrice,
     quantityPrices: product.quantityPrices,
@@ -80,6 +82,7 @@ function ProductConfiguration({ product, variants, onVariantChange, restaurant, 
   }
 
   function submit(destination: 'primary' | 'list') {
+    if (!pricing) { setError('El importe es demasiado alto. Reducí la cantidad.'); return }
     const send = destination === 'list' ? onSaveToList : onAdd
     if (!send) return
     const saving = planning || destination === 'list'
@@ -153,7 +156,7 @@ function ProductConfiguration({ product, variants, onVariantChange, restaurant, 
               <p className="mt-2 text-sm leading-6 text-stone-600">{product.family?.description ?? product.description}</p>
               <p className="product-dialog-price mt-3 font-display text-xl font-bold text-stone-950">{formatMoney(basePrice, restaurant.currencyCode, restaurant.locale)}</p>
               {advertisedThreshold ? <p className="mt-3 text-sm font-bold text-emerald-800">Desde {advertisedThreshold.minimumQuantity} unidades: {formatMoney(advertisedThreshold.unitPriceCents, restaurant.currencyCode, restaurant.locale)} c/u</p> : null}
-              {pricing.appliedQuantityThreshold ? <p className="mt-1 text-sm text-emerald-800" role="status">Precio por cantidad aplicado a las {quantity} unidades.</p> : null}
+              {pricing?.appliedQuantityThreshold ? <p className="mt-1 text-sm text-emerald-800" role="status">Precio por cantidad aplicado a las {quantity} unidades.</p> : null}
               {advertisedQuantityPrices.length > 0 ? (
                 <div className="product-dialog-promotions mt-3 flex flex-wrap gap-2" aria-label="Promociones por cantidad">
                   {advertisedQuantityPrices.map((rule) => (
@@ -208,12 +211,12 @@ function ProductConfiguration({ product, variants, onVariantChange, restaurant, 
         >
           <div className="flex shrink-0 items-center overflow-hidden rounded-xl border border-stone-300 bg-white">
             <button type="button" className="quantity-button" aria-label="Restar uno" onClick={() => setQuantity((value) => Math.max(1, value - 1))}><Minus aria-hidden /></button>
-            {planning ? <StoreQuantityInput label={`Cantidad de ${product.name}`} quantity={quantity} onQuantityChange={setQuantity} />
+            {planning || maxQuantity !== undefined ? <StoreQuantityInput max={maximum} label={`Cantidad de ${product.name}`} quantity={quantity} onQuantityChange={setQuantity} />
               : <span className="w-8 text-center font-bold text-stone-950 sm:w-10" aria-live="polite">{quantity}</span>}
-            <button type="button" className="quantity-button" aria-label="Sumar uno" onClick={() => setQuantity((value) => Math.min(planning || initialLine || product.quantityThreshold ? 100 : 20, value + 1))}><Plus aria-hidden /></button>
+            <button type="button" className="quantity-button" aria-label="Sumar uno" disabled={quantity >= maximum} onClick={() => setQuantity(value => value + 1)}><Plus aria-hidden /></button>
           </div>
-          <button type="button" disabled={!planning && !product.available} className="button-primary min-w-0 flex-1 px-3 text-xs sm:px-4 sm:text-sm" onClick={() => submit('primary')}>
-            <span className={planning ? 'leading-snug' : 'truncate'}>{initialLine ? 'Guardar cambios' : forList ? 'Agregar a la lista' : forHabitual ? 'Agregar al habitual' : 'Agregar'} · {formatMoney(pricing.totalCents, restaurant.currencyCode, restaurant.locale)}</span>
+          <button type="button" disabled={!pricing || (!planning && !product.available)} className="button-primary min-w-0 flex-1 px-3 text-xs sm:px-4 sm:text-sm" onClick={() => submit('primary')}>
+            <span className={planning ? 'leading-snug' : 'truncate'}>{initialLine ? 'Guardar cambios' : forList ? 'Agregar a la lista' : forHabitual ? 'Agregar al habitual' : 'Agregar'} · {pricing ? formatMoney(pricing.totalCents, restaurant.currencyCode, restaurant.locale) : 'Importe excesivo'}</span>
           </button>
         </div>
       </div>

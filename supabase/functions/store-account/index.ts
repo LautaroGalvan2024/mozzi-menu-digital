@@ -3,14 +3,13 @@ import { createAdminClient } from "../_shared/clients.ts";
 import { getRateLimitSecret } from "../_shared/config.ts";
 import { databaseApiError } from "../_shared/errors.ts";
 import { serve } from "../_shared/http.ts";
+import { MAX_STORE_ACCOUNT_BYTES } from "../_shared/order-capacity.ts";
 import { assertOrderRateLimitAllowed } from "../_shared/rate-limit.ts";
 import { handleStoreAccount, storeAccountIp } from "../_shared/store-account.ts";
 
 serve({
   name: "store-account",
-  // Up to 100 configurations with 30 option UUIDs each. The order and
-  // named-habit limits remain separate and are checked before schema traversal.
-  maxBodyBytes: 160 * 1024,
+  maxBodyBytes: MAX_STORE_ACCOUNT_BYTES,
   handler: async (request, context) => {
     const body = await context.readJson();
     const admin = createAdminClient();

@@ -1,3 +1,4 @@
+import { orderLimitsFor } from '../cart/cartOrderLimits'
 import { Bookmark, Check, Minus, Plus } from 'lucide-react'
 import { createContext, useContext, useEffect, useMemo, useState } from 'react'
 import { cartProductName, variantLabel } from '../../lib/catalog-presentation'
@@ -5,7 +6,7 @@ import { StoreProductMedia } from './StoreProductMedia'
 import { StoreQuantityInput } from './StoreQuantityInput'
 export { StoreProductMedia } from './StoreProductMedia'
 import { currentProductPrice, formatMoney } from '../../lib/money'
-import { calculateQuantityPricing, effectiveQuantityPrices } from '../../lib/quantity-pricing'
+import { tryCalculateQuantityPricing, effectiveQuantityPrices } from '../../lib/quantity-pricing'
 import type { CartLine, PublicCatalogGroup, PublicProduct, PublicRestaurant } from '../../types/domain'
 
 const FALLBACK_STORE_TIME = new Date(0)
@@ -61,6 +62,7 @@ export function StoreProductConfigurator({
   const initialVariant = variants.find(variant => variant.id === initialProductId && variant.available) ?? firstPurchasable(variants)
   const [selectedId, setSelectedId] = useState(() => initialVariant.id)
   const selected = variants.find(variant => variant.id === selectedId) ?? firstPurchasable(variants)
+  const { maxUnits } = orderLimitsFor(restaurant.maxOrderUnits)
   const [quantity, setQuantity] = useState(1)
   const [notes, setNotes] = useState('')
   const [selections, setSelections] = useState<Record<string, string[]>>({})
@@ -83,7 +85,7 @@ export function StoreProductConfigurator({
   ), [selected.optionGroups, selections])
   const optionUnitCents = selectedOptions.reduce((total, option) => total + option.priceDeltaCents, 0)
   const unitPriceCents = currentProductPrice(selected, now)
-  const pricing = calculateQuantityPricing({
+  const pricing = tryCalculateQuantityPricing({
     quantity,
     unitPriceCents,
     quantityPrices: selected.quantityPrices,
@@ -134,6 +136,7 @@ export function StoreProductConfigurator({
   }
 
   function submit(destination: 'cart' | 'list') {
+    if (!pricing) { setError('El importe es demasiado alto. Reducí la cantidad.'); return }
     const saving = destination === 'list'
     const send = saving ? onSaveToList : onAdd
     if (!send || (!saving && (!selected.available || !acceptsOrders))) return
@@ -210,10 +213,10 @@ export function StoreProductConfigurator({
       <div className="store-detail-purchase">
         <div className="store-quantity" aria-label="Cantidad">
           <button type="button" onClick={() => setQuantity(value => Math.max(1, value - 1))} aria-label="Restar uno"><Minus aria-hidden /></button>
-          <StoreQuantityInput label={`Cantidad de ${selected.name}`} quantity={quantity} onQuantityChange={setQuantity} />
-          <button type="button" onClick={() => setQuantity(value => Math.min(100, value + 1))} aria-label="Sumar uno"><Plus aria-hidden /></button>
+          <StoreQuantityInput max={maxUnits} label={`Cantidad de ${selected.name}`} quantity={quantity} onQuantityChange={setQuantity} />
+          <button type="button" disabled={quantity >= maxUnits} onClick={() => setQuantity(value => value + 1)} aria-label="Sumar uno"><Plus aria-hidden /></button>
         </div>
-        <button type="button" className="store-add-primary" disabled={!selected.available || !acceptsOrders} onClick={() => submit('cart')}><span>Agregar al carrito</span><strong>{money(pricing.totalCents)}</strong></button>
+        <button type="button" className="store-add-primary" disabled={!pricing || !selected.available || !acceptsOrders} onClick={() => submit('cart')}><span>Agregar al carrito</span><strong>{pricing ? money(pricing.totalCents) : 'Importe excesivo'}</strong></button>
       </div>
       {onSaveToList && <button type="button" className="store-save-list" onClick={() => submit('list')}>
         <Bookmark size={17} aria-hidden />Guardar en mi lista

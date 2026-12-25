@@ -17,6 +17,16 @@ type SafeDatabaseError = {
 };
 
 const DATABASE_ERROR_MAP: Readonly<Record<string, SafeDatabaseError>> = {
+  ORDER_AMOUNT_EXCEEDED: {
+    status: 422,
+    code: "ORDER_AMOUNT_EXCEEDED",
+    message: "El importe del pedido es demasiado alto. Revisá los productos y las cantidades.",
+  },
+  ORDER_CAPACITY_EXCEEDED: {
+    status: 422,
+    code: "ORDER_CAPACITY_EXCEEDED",
+    message: "El pedido supera el límite de la tienda. Revisá los productos y las cantidades.",
+  },
   STORE_SESSION_INVALID: {
     status: 401,
     code: "STORE_SESSION_INVALID",

@@ -138,6 +138,90 @@ Deno.test("seller checkout uses the validated destination and keeps the estimate
   assert(!response.whatsapp.message.includes("TOMAR PEDIDO"));
 });
 
+Deno.test("a 900-line order and its recovery share a compact link and an intact full receipt", () => {
+  const items = Array.from({ length: 900 }, (_, index) => ({
+    ...canonical.items[0],
+    name: "Artículo " + (index + 1),
+    notes: "雪".repeat(500),
+    options: Array.from({ length: 30 }, (_, i) => ({ name: "Opción " + i, priceDeltaCents: 0 })),
+  }));
+  const recoveryToken = randomToken(32);
+  const clientEventToken = randomToken(32);
+  const data = {
+    ...canonical,
+    items,
+    order: { ...canonical.order, subtotalCents: 900000, totalCents: 900000 },
+  };
+  const created = orderConfirmationResponse(
+    { ...data, idempotentReplay: false, clientEventTokenStored: true },
+    "https://menu.example.test",
+    { clientEventToken, recoveryToken },
+  );
+  const recovered = orderConfirmationResponse(data, "https://menu.example.test", {
+    clientEventToken: null,
+    recoveryToken,
+  });
+  assertEquals(created.whatsapp, recovered.whatsapp);
+  const { message, summary, url } = recovered.whatsapp;
+  assert(summary);
+  assertEquals(new URL(url).searchParams.get("text"), summary);
+  assert(url.length < 2000);
+  assert(summary.includes("SYN-000001") && summary.includes("Synthetic customer"));
+  assert(summary.includes("900 renglones") && summary.includes("900 unidades"));
+  assert(
+    summary.includes("Retiro en el local") && summary.includes("Cash") && summary.includes("TOTAL"),
+  );
+  assert(summary.includes("TOMAR PEDIDO"));
+  assert(summary.includes("/admin/pedidos/tomar/" + actionId));
+  assert(!summary.includes(clientEventToken) && !summary.includes(recoveryToken));
+  assert(message.includes("Artículo 900") && message.includes("Opción 29"));
+  assert(message.includes("TOMAR PEDIDO"));
+  assertEquals((message.match(/1 x Artículo/g) ?? []).length, 900);
+  assertEquals(recovered.clientEventToken, null);
+});
+
+Deno.test("a short 900-unit order and a legacy 25-line order preserve their original messages", () => {
+  const line = canonical.items[0]!;
+  for (
+    const items of [
+      [{ ...line, quantity: 900 }],
+      Array(25).fill({ ...line, quantity: 4, notes: "x".repeat(100) }),
+    ]
+  ) {
+    const { whatsapp } = orderConfirmationResponse(
+      { ...canonical, items },
+      "https://menu.example.test",
+      { clientEventToken: null, recoveryToken: randomToken(32) },
+    );
+    assertEquals(whatsapp.summary, undefined);
+    assertEquals(new URL(whatsapp.url).searchParams.get("text"), whatsapp.message);
+  }
+});
+
+Deno.test("a long encoded seller checkout keeps the seller destination and omits private links", () => {
+  const { whatsapp } = orderConfirmationResponse(
+    {
+      ...canonical,
+      order: {
+        ...canonical.order,
+        sellerName: "Ventas",
+        sellerWhatsappPhone: "+5493333333333",
+        customerName: "🌱".repeat(60),
+        fulfillmentType: "delivery",
+      },
+      items: [{ ...canonical.items[0], notes: "雪".repeat(400), quantity: 101 }],
+    },
+    "https://menu.example.test",
+    { clientEventToken: null, recoveryToken: randomToken(32) },
+  );
+  assert(whatsapp.message.length < 2_000 && encodeURIComponent(whatsapp.message).length > 2_000);
+  assert(whatsapp.summary && whatsapp.summary.includes("Envío a domicilio"));
+  assertEquals(new URL(whatsapp.url).pathname, "/5493333333333");
+  assertEquals(new URL(whatsapp.url).searchParams.get("text"), whatsapp.summary);
+  assert(!whatsapp.message.includes("/admin/") && !whatsapp.summary.includes("/admin/"));
+  assert(whatsapp.url.length <= 2_000);
+});
+
 Deno.test("an unavailable seller recovers a neutral contact message without customer details", () => {
   const response = orderConfirmationResponse(
     {

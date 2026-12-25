@@ -1116,6 +1116,19 @@ Deno.test("checkout validates encrypted account before reserving and pins the ex
       p_live_mode: false,
       p_expected_account_id: accountId,
     });
+    const fullCart = Array.from({ length: 900 }, () => ({
+      productId: crypto.randomUUID(),
+      quantity: 1,
+      optionIds: [],
+    }));
+    const large = checkoutClient(validAccount);
+    const request = { ...input.request, channel: "store", checkoutMode: "online", items: fullCart };
+    await beginPaymentCheckout(large.client, { ...input, request });
+    assertEquals(large.calls.map((call) => call.name), [
+      "get_payment_account",
+      "begin_online_checkout",
+    ]);
+    assertEquals(large.calls[1]!.args.p_request, request);
     const previousConnection = "51000000-0000-4000-8000-000000000002";
     const replay = {
       ...checkoutAttempt,

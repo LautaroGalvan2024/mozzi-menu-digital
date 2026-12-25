@@ -78,22 +78,20 @@ export function OrderDetailPage() {
       if (orderResult.error) throw new Error('No se pudo cargar el pedido.')
       const order = adminOrderSchema.parse(orderResult.data)
       const [itemsResult, eventsResult] = await Promise.all([
-        supabase.from('order_items').select('*').eq('order_id', order.id).eq('restaurant_id', restaurantId).order('created_at'),
+        supabase.from('order_items')
+          .select('*, options:order_item_options(id,order_item_id,group_name_snapshot,option_name_snapshot,price_delta_cents)', { count: 'exact' })
+          .eq('order_id', order.id).eq('restaurant_id', restaurantId)
+          .order('created_at', { referencedTable: 'options' }).order('created_at'),
         supabase.from('order_events').select('*').eq('order_id', order.id).eq('restaurant_id', restaurantId).order('created_at'),
       ])
       if (itemsResult.error || eventsResult.error) throw new Error('No se pudo cargar el pedido.')
-      const items = z.array(itemSchema).parse(itemsResult.data)
-      let options: z.infer<typeof itemOptionSchema>[] = []
-      if (items.length > 0) {
-        const optionsResult = await supabase
-          .from('order_item_options')
-          .select('*')
-          .eq('restaurant_id', restaurantId)
-          .in('order_item_id', items.map((item) => item.id))
-          .order('created_at')
-        if (optionsResult.error) throw new Error('No se pudo cargar el pedido.')
-        options = z.array(itemOptionSchema).parse(optionsResult.data)
+      // The composite FK scopes each option to its tenant and item. Embedding
+      // avoids a 900-ID URL and a global result cap on up to 27,000 options.
+      const items = z.array(itemSchema.extend({ options: z.array(itemOptionSchema) })).parse(itemsResult.data)
+      if (itemsResult.count != null && itemsResult.count !== items.length) {
+        throw new Error('No pudimos cargar todos los productos del pedido.')
       }
+      const options = items.flatMap(item => item.options)
       let inventory: z.infer<typeof inventoryDetailSchema> = { replacementOrderId: null, inventoryOperations: [] }
       if (order.inventory_tracked || isReversed(order) || order.replaces_order_id) {
         const details = await supabase.rpc('get_order_by_action', { p_action_id: order.action_id })
@@ -284,7 +282,7 @@ export function OrderDetailPage() {
                 <strong>{formatMoney(item.line_total_cents, order.currency_code)}</strong>
               </div>
               {Object.keys(item.variant_attributes_snapshot).length ? <p className="mt-1 text-sm text-stone-600" aria-label="Variante elegida">{Object.entries(item.variant_attributes_snapshot).map(([attribute, value]) => `${attribute}: ${value}`).join(' · ')}</p> : null}
-              {options.filter((option) => option.order_item_id === item.id).map((option) => <p key={option.id} className="mt-1 pl-4 text-sm text-stone-600">· {option.group_name_snapshot}: {option.option_name_snapshot}{Number(option.price_delta_cents) ? ` (+${formatMoney(option.price_delta_cents, order.currency_code)})` : ''}</p>)}
+              {item.options.map((option) => <p key={option.id} className="mt-1 pl-4 text-sm text-stone-600">· {option.group_name_snapshot}: {option.option_name_snapshot}{Number(option.price_delta_cents) ? ` (+${formatMoney(option.price_delta_cents, order.currency_code)})` : ''}</p>)}
               {item.pricing_mode_snapshot === 'quantity' ? <p className="mt-1 text-xs font-semibold text-emerald-700">{item.pricing_breakdown_snapshot.quantityPricingType === 'threshold' && item.pricing_breakdown_snapshot.appliedUnitPriceCents !== undefined
                 ? `Desde ${item.pricing_breakdown_snapshot.minimumQuantity} unidades · ${formatMoney(item.pricing_breakdown_snapshot.appliedUnitPriceCents, order.currency_code)} c/u`
                 : `Promo por cantidad aplicada · base ${formatMoney(item.base_subtotal_cents, order.currency_code)}`}</p> : null}

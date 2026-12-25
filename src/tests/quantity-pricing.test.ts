@@ -3,10 +3,12 @@ import {
   addOrMergeCartLine,
   normalizeCartLines,
   parseStoredCart,
+  serializeCart,
   reconcileCartLines,
 } from '../features/cart/CartProvider'
 import {
   calculateQuantityPricing,
+  tryCalculateCartLineTotal,
   cartLineConfigurationKey,
   effectiveQuantityPrices,
 } from '../lib/quantity-pricing'
@@ -126,6 +128,27 @@ describe('quantity pricing', () => {
 })
 
 describe('cart line merging', () => {
+  it('persists 900 units for older clients and restores the exact bundle price before checkout', () => {
+    const line = { ...baseLine, quantity: 900, quantityPrices: [{ quantity: 3, totalPriceCents: 20_000 }] }
+    const serialized = serializeCart([line])
+    const legacy = JSON.parse(serialized) as CartLine[]
+    expect(legacy.map(part => part.quantity)).toEqual(Array(9).fill(100))
+    expect(new Set(legacy.map(part => part.key)).size).toBe(9)
+    const restored = parseStoredCart(serialized, 'store')
+    expect(restored).toEqual([{ ...line, quantityThreshold: null }])
+    expect(tryCalculateCartLineTotal(restored[0]!)).toBe(6_000_000)
+    expect(tryCalculateCartLineTotal({ ...line, quantity: 901 })).toBeNull()
+    expect(tryCalculateCartLineTotal({ ...line, unitPriceCents: Number.MAX_SAFE_INTEGER })).toBeNull()
+  })
+
+  it('leaves menu and invalid baskets editable without truncating extra quantities', () => {
+    const lines = [100, 20].map(quantity => ({ ...baseLine, key: crypto.randomUUID(), quantity }))
+    expect(reconcileCartLines(lines, [], undefined, 'menu').map(l => l.quantity)).toEqual([100, 20])
+    expect(reconcileCartLines(lines, [], undefined, 'store').map(l => l.quantity)).toEqual([120])
+    const extra = addOrMergeCartLine([{ ...baseLine, quantity: 900 }], { ...baseLine, key: crypto.randomUUID() })
+    expect(parseStoredCart(serializeCart(extra)).map(l => l.quantity)).toEqual([900, 1])
+  })
+
   it('restores threshold rules and rejects malformed thresholds', () => {
     const line = { ...baseLine, quantityThreshold: { minimumQuantity: 3, unitPriceCents: 8_000 } }
     expect(parseStoredCart(JSON.stringify([line]))[0]?.quantityThreshold).toEqual(line.quantityThreshold)

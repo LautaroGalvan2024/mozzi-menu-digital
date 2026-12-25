@@ -2,7 +2,7 @@ import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { readOrderRecovery, saveOrderRecovery } from '../../lib/order-recovery'
+import { confirmationState, readOrderRecovery, releaseConfirmation, resolveConfirmation, saveOrderRecovery } from '../../lib/order-recovery'
 import type { GeneratedOrder } from '../../types/domain'
 import { OrderGeneratedPage } from './OrderGeneratedPage'
 
@@ -22,6 +22,19 @@ function page(state: GeneratedOrder | null = null, prefix = '/r') {
 describe('temporary order confirmation recovery', () => {
   beforeEach(() => { localStorage.clear(); mocks.invoke.mockReset(); mocks.clear.mockReset() })
   afterEach(cleanup)
+
+  it('hands large receipts to the right store without overloading history or resubmitting', () => {
+    const receipt = result()
+    receipt.whatsapp.message = 'Producto con opciones y notas '.repeat(3_000)
+    const state = confirmationState('mozzi', 'store', receipt)
+    expect(JSON.stringify(state).length).toBeLessThan(100)
+    expect(resolveConfirmation('mozzi', 'menu', state)).toBe(state)
+    expect(resolveConfirmation('otra', 'store', state)).toBe(state)
+    expect(resolveConfirmation('mozzi', 'store', state)).toBe(receipt)
+    releaseConfirmation(state)
+    expect(resolveConfirmation('mozzi', 'store', state)).toBe(state)
+    expect(mocks.invoke).not.toHaveBeenCalled()
+  })
   it('persists only the read capability and quote, and lets the customer remove them', async () => {
     const user = userEvent.setup(); page(result())
     expect(await screen.findByText('PED-1')).toBeVisible()

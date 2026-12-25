@@ -2079,6 +2079,8 @@ export type Database = {
       get_store_account_enabled: { Args: { p_restaurant_slug: string }; Returns: boolean }
       set_store_account_enabled: { Args: { p_restaurant_slug: string; p_enabled: boolean }; Returns: boolean }
       store_account: { Args: { p_action: string; p_restaurant_slug: string; p_input: Json }; Returns: Json }
+      get_store_cart_limit: { Args: { p_restaurant_slug: string }; Returns: number | null }
+      set_store_cart_limit: { Args: { p_restaurant_slug: string; p_max_units: number | null }; Returns: number | null }
       get_store_replenishment_enabled: { Args: { p_restaurant_slug: string }; Returns: boolean }
       set_store_replenishment_enabled: { Args: { p_restaurant_slug: string; p_enabled: boolean }; Returns: boolean }
       store_replenishment: { Args: { p_action: string; p_restaurant_slug: string; p_input: Json }; Returns: Json }

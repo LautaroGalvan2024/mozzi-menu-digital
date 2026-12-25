@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import { formatMoney, currentProductPrice } from '../../lib/money'
 import type { CartLine, PublicProduct } from '../../types/domain'
 import { validateCartLine } from '../cart/cartValidation'
-import { MAX_ORDER_LINES, MAX_ORDER_UNITS, orderLimitsText } from '../cart/cartOrderLimits'
+import { describeOrderLimits, exceedsOrderLimits, orderLimitsFor } from '../cart/cartOrderLimits'
 import { repeatLine } from '../checkout/repeat-order'
 import { fetchPublicCatalogGroup, fetchPublicProductsByIds } from '../public-menu/api'
 import { ProductDialog } from '../public-menu/ProductDialog'
@@ -43,6 +43,8 @@ export function HabitEditor({ draft, slug, request, close, reload }: {
   }, [search])
   const catalog = usePublicStoreCatalog(slug, 'all', '', term, 12)
   const restaurant = catalog.meta.data?.restaurant
+  const limits = orderLimitsFor(restaurant?.maxOrderUnits)
+  const { maxUnits } = limits
   const now = new Date(catalog.serverNow ?? 0)
   const ids = [...new Set(rows.flatMap(item => item.productId ? [item.productId] : []))].sort()
   const products = useQuery({
@@ -52,8 +54,9 @@ export function HabitEditor({ draft, slug, request, close, reload }: {
     retry: 1,
     gcTime: 0,
   })
+  const productsById = new Map(products.data?.products.map(product => [product.id, product]))
   const total = rows.reduce((sum, row) => sum + row.quantity, 0)
-  const exceeds = rows.length > MAX_ORDER_LINES || total > MAX_ORDER_UNITS
+  const exceeds = exceedsOrderLimits(limits, rows.length, total)
   const unavailable = catalog.meta.isError || products.isError
   const updating = search.trim() !== term || catalog.isShowingPreviousResults || catalog.isLoading
 
@@ -74,7 +77,7 @@ export function HabitEditor({ draft, slug, request, close, reload }: {
 
   function add(line: CartLine) {
     try {
-      const next = setHabitLine(rows, line, selection?.editing?.index)
+      const next = setHabitLine(rows, line, selection?.editing?.index, limits)
       setRows(next)
       setError('')
       setFinding(false)
@@ -94,10 +97,11 @@ export function HabitEditor({ draft, slug, request, close, reload }: {
         await request({ action: 'deleteHabit', id: habit.id, version: habit.version })
         close('Se eliminó el habitual.')
       } else {
-        await request({ action: 'saveHabit', ...identity, name: name.trim(), items: habitItems(rows) })
+        await request({ action: 'saveHabit', ...identity, name: name.trim(), items: habitItems(rows, limits) })
         close('Guardamos tu habitual.')
       }
     } catch (reason) {
+      if (reason instanceof AccountError && reason.code === 'ORDER_CAPACITY_EXCEEDED') void catalog.meta.refetch()
       // Keep the draft visible, but fetch the latest list before reopening it.
       if (reason instanceof AccountError && (reason.code === 'STORE_HABIT_CONFLICT' || reason.code === 'STORE_HABIT_UNAVAILABLE')) {
         reload()
@@ -128,7 +132,7 @@ export function HabitEditor({ draft, slug, request, close, reload }: {
       <button className="history-link" type="button" onClick={() => { void catalog.meta.refetch(); void products.refetch() }}>Reintentar</button>
     </p>}
     <ul>{rows.map((item, index) => {
-      const product = products.data?.products.find(product => product.id === item.productId)
+      const product = item.productId ? productsById.get(item.productId) : undefined
       const line = product && repeatLine(item, product, now)
       const missing = !item.productId || (!product && !!products.data)
       const changedOptions = line && (line.selectedOptions.length !== item.optionIds.length ||
@@ -147,8 +151,8 @@ export function HabitEditor({ draft, slug, request, close, reload }: {
         <div className="history-split">
           {missing || busy ? <span>{item.quantity} unidades</span> : <div className="history-stepper">
             <button type="button" aria-label={`Restar ${label}`} disabled={item.quantity <= 1} onClick={() => setQuantity(item.quantity - 1)}><Minus size={16} aria-hidden /></button>
-            <StoreQuantityInput quantity={item.quantity} label={`Cantidad de ${label}`} onQuantityChange={setQuantity} />
-            <button type="button" aria-label={`Sumar ${label}`} disabled={item.quantity >= MAX_ORDER_UNITS} onClick={() => setQuantity(item.quantity + 1)}><Plus size={16} aria-hidden /></button>
+            <StoreQuantityInput quantity={item.quantity} max={maxUnits} label={`Cantidad de ${label}`} onQuantityChange={setQuantity} />
+            <button type="button" aria-label={`Sumar ${label}`} disabled={item.quantity >= maxUnits} onClick={() => setQuantity(item.quantity + 1)}><Plus size={16} aria-hidden /></button>
           </div>}
           <div className="history-actions">
             {line && product && (product.family || product.optionGroups.length > 0 || changedOptions) &&
@@ -162,7 +166,7 @@ export function HabitEditor({ draft, slug, request, close, reload }: {
       </li>
     })}</ul>
     <div className="history-split">
-      <span>{rows.length} de {MAX_ORDER_LINES} renglones · {total} de {MAX_ORDER_UNITS} unidades</span>
+      <span>{total} de {maxUnits} {maxUnits === 1 ? 'unidad' : 'unidades'}</span>
       <button className="history-link" type="button" disabled={busy} aria-expanded={finding} onClick={() => setFinding(!finding)}>
         {finding ? 'Cerrar búsqueda' : <><Plus size={16} aria-hidden />Agregar productos</>}
       </button>
@@ -194,12 +198,12 @@ export function HabitEditor({ draft, slug, request, close, reload }: {
         onClick={() => void catalog.pages.fetchNextPage()}>Ver más productos</button>}
     </div>}
     {selection && restaurant && <ProductDialog product={selection.product} variants={selection.variants} restaurant={restaurant}
-      forHabitual now={now} {...(selection.editing && { initialLine: selection.editing.line })}
+      forHabitual maxQuantity={maxUnits} now={now} {...(selection.editing && { initialLine: selection.editing.line })}
       onAdd={add} onClose={() => setSelection(undefined)} />}
-    {exceeds && <p className="history-warning" role="status">{orderLimitsText}</p>}
+    {exceeds && <p className="history-warning" role="status">{describeOrderLimits(limits)}</p>}
     {error && <p className="form-error" role="alert">{error}</p>}
     <div className="history-actions">
-      <button type="button" className="button-primary" disabled={busy || exceeds || !name.trim() || !rows.length}
+      <button type="button" className="button-primary" disabled={busy || !restaurant || exceeds || !name.trim() || !rows.length}
         onClick={() => void persist()}>Guardar habitual</button>
       <button type="button" className="button-secondary" disabled={busy} onClick={() => close()}>Cancelar</button>
       {habit && <button type="button" className="history-link history-remove" disabled={busy}

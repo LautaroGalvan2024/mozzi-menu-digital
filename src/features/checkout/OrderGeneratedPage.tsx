@@ -6,7 +6,7 @@ import { lazy, Suspense, useCallback, useContext, useEffect, useRef, useState, t
 import { Link, useLocation, useNavigate, useParams } from 'react-router'
 import { ErrorPanel, LoadingScreen } from '../../components/Feedback'
 import { formatMoney } from '../../lib/money'
-import { forgetOrderRecovery, readOrderRecovery, saveOrderRecovery } from '../../lib/order-recovery'
+import { forgetOrderRecovery, readOrderRecovery, releaseConfirmation, resolveConfirmation, saveOrderRecovery } from '../../lib/order-recovery'
 import { whatsappWebUrl } from '../../lib/phone'
 import { supabase } from '../../lib/supabase/client'
 import { generatedOrderSchema } from '../../lib/validation/schemas'
@@ -59,7 +59,7 @@ function OrderConfirmation({ slug, channel }: { slug: string; channel: CommerceC
     '--store-brand': cachedRestaurant.primaryColor,
     '--store-accent': cachedRestaurant.secondaryColor,
   } as CSSProperties : undefined
-  const [initial] = useState(() => generatedOrderSchema.safeParse(location.state))
+  const [initial] = useState(() => generatedOrderSchema.safeParse(resolveConfirmation(slug, channel, location.state)))
   const [generated, setGenerated] = useState(() => initial.success ? initial.data : null)
   const [reference] = useState(() => readOrderRecovery(slug, Date.now(), channel))
   const [recovering, setRecovering] = useState(!initial.success && Boolean(reference))
@@ -97,6 +97,7 @@ function OrderConfirmation({ slug, channel }: { slug: string; channel: CommerceC
     // Recovery may happen after the customer started another cart; preserve it.
     if (initial.success && !cartCleared.current) {
       cartCleared.current = true
+      releaseConfirmation(location.state)
       if (cart.itemCount > 0) cart.clear()
     }
     if (location.state !== null) void navigate(location.pathname, { replace: true, state: null })
@@ -109,7 +110,7 @@ function OrderConfirmation({ slug, channel }: { slug: string; channel: CommerceC
   const stillPending = !contactUnavailable && ['generated', 'whatsapp_opened'].includes(orderResult.order.status)
   const priceChanged = orderResult.estimatedTotalCents !== undefined && orderResult.estimatedTotalCents !== orderResult.order.totalCents
   const canShare = !priceChanged || priceAccepted
-  const webUrl = whatsappWebUrl(orderResult.whatsapp.url, orderResult.whatsapp.message)
+  const webUrl = whatsappWebUrl(orderResult.whatsapp.url, orderResult.whatsapp.summary ?? orderResult.whatsapp.message)
   const statusLabels = { accepted: 'aceptado', completed: 'entregado', cancelled: 'cancelado', expired: 'vencido', generated: 'generado', whatsapp_opened: 'pendiente de aceptación' }
   const { status } = orderResult.order
   const stage = channel === 'store' && (status === 'generated' || status === 'whatsapp_opened' || status === 'accepted') ? storeWhatsappStages[status] : null
@@ -155,6 +156,9 @@ function OrderConfirmation({ slug, channel }: { slug: string; channel: CommerceC
     </div> : <>
     <p className="mx-auto mt-4 max-w-md text-sm leading-6 text-stone-600">{stage?.help ?? (stillPending ? 'Todavía falta enviarlo por WhatsApp. Luego, el comercio debe aceptarlo para que quede confirmado.' : `Este pedido ya está ${statusLabels[status]}. Se recuperó el mismo pedido, sin crear otro.`)}</p>
     {priceChanged ? <div className="mt-5 rounded-xl border border-amber-300 bg-amber-50 p-4 text-left" role="alert"><p>El total cambió desde la estimación de {formatMoney(orderResult.estimatedTotalCents!, orderResult.order.currencyCode)}. El total registrado es {formatMoney(orderResult.order.totalCents, orderResult.order.currencyCode)}.</p><label className="mt-3 flex gap-2 text-sm"><input type="checkbox" checked={priceAccepted} onChange={event => setPriceAccepted(event.target.checked)} />Revisé el detalle y acepto el total actualizado antes de enviarlo.</label><p className="mt-2 text-xs">Si no lo aceptás, consultá al comercio por este número de pedido.</p></div> : null}
+    {orderResult.whatsapp.summary && <p className="mt-3 text-sm leading-6">
+      WhatsApp se abrirá con un resumen y el número de pedido. El comercio tiene el detalle completo en su panel. También podés copiarlo con «Copiar mensaje».
+    </p>}
     <details className="mt-5 rounded-xl bg-stone-50 p-4 text-left" open={priceChanged}><summary className="cursor-pointer font-semibold">Detalle del pedido</summary><pre className="mt-3 whitespace-pre-wrap break-words font-sans text-sm leading-6">{orderResult.whatsapp.message}</pre></details>
     <div className="mt-7 grid gap-3">{stillPending ? <div className="grid gap-3 sm:grid-cols-2"><button className="button-primary min-h-14" disabled={opening || !canShare} onClick={() => void openWhatsapp()}>{opening ? 'Abriendo WhatsApp…' : <><ExternalLink className="h-5 w-5" aria-hidden />Abrir WhatsApp</>}</button><a className={`button-secondary min-h-14 ${canShare ? '' : 'pointer-events-none opacity-50'}`} aria-disabled={!canShare} href={canShare ? webUrl : undefined} tabIndex={canShare ? 0 : -1} target="_blank" rel="noopener noreferrer" onClick={() => { if (canShare) void registerWhatsappOpened() }}><ExternalLink className="h-5 w-5" aria-hidden />Abrir WhatsApp Web</a></div> : null}<button className="button-secondary" disabled={!canShare} onClick={() => void copy()}><Clipboard className="h-4 w-4" aria-hidden />{copied ? 'Mensaje copiado' : 'Copiar mensaje'}</button>{copyError ? <p className="form-error" role="alert">No pudimos copiar el mensaje. Abrí WhatsApp para continuar.</p> : null}
       {openingError ? <p className="form-error" role="alert">No pudimos abrir WhatsApp. Podés reintentar, usar WhatsApp Web o copiar el mensaje.</p> : null}</div>

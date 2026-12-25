@@ -516,7 +516,7 @@ test('shows the unit price, offer condition and purchase minimum on a narrow sto
 
   const guidance = page.locator('.store-order-guidance')
   await expect(guidance.getByText('Mínimo de compra')).toContainText('20.000,00')
-  await expect(guidance.getByText(/Hasta 25 renglones y 100 unidades en total por pedido/)).toContainText('quitar renglones desde el carrito')
+  await expect(guidance.getByText(/Hasta 100 unidades en total por pedido/)).toContainText('quitar renglones desde el carrito')
   const bulkCard = page.getByRole('article').filter({ has: page.getByRole('heading', { name: threshold.name }) })
   await expect(bulkCard.locator('.store-card-price')).toContainText('Precio por unidad')
   await expect(bulkCard.locator('.store-card-price')).toContainText('3.500,00')
